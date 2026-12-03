@@ -1,4 +1,4 @@
-const CACHE_NAME = 'desklink-v4';
+const CACHE_NAME = 'desklink-v5';
 const ASSETS = [
   '/',
   '/index.html',
@@ -29,15 +29,28 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
-  const url = new URL(request.url);
+
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return;
+  }
+
+  // Only handle same-origin http/https requests; never intercept extensions or cross-origin SSE/signaling
+  if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
+  const accept = request.headers.get('accept') || '';
+  if (accept.includes('text/event-stream')) return;
 
   event.respondWith(
     fetch(request)
       .then((response) => {
         if (response && response.status === 200 && response.type === 'basic') {
           const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          caches.open(CACHE_NAME)
+            .then((cache) => cache.put(request, clone))
+            .catch(() => {});
         }
         return response;
       })
