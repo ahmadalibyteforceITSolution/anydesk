@@ -111,6 +111,8 @@
     canvasPumpTimer: null,
     dcFrameTimer: null,
     dcFallbackCheckTimer: null,
+    relayFrameTimer: null,
+    relayFallbackCheckTimer: null,
     pendingIncoming: null, // { fromId, fromName, fromDeviceType, sessionId }
     pendingOutgoing: null, // { targetId, sessionId, timer }
 
@@ -136,7 +138,16 @@
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'stun:stun.cloudflare.com:3478' }
+      { urls: 'stun:stun.cloudflare.com:3478' },
+      {
+        urls: [
+          'turn:turn.evan-brass.net',
+          'turn:turn.evan-brass.net?transport=tcp',
+          'turns:turn.evan-brass.net:443?transport=tcp'
+        ],
+        username: 'user',
+        credential: 'password'
+      }
     ],
     iceCandidatePoolSize: 4
   };
@@ -242,9 +253,12 @@
         } catch {}
       }
 
-      // Step 2: Start both EMQX MQTT-WSS (fast, unlimited payload) + ntfy.sh Port-443 SSE (carrier-safe backup)
+      // Step 2: Connect MQTT-WSS first (fast, unlimited payload), with ntfy.sh Port-443 backup
       this.mode = 'global';
-      this.connectMqtt();
+      const mqttOk = await this.connectMqtt('wss://broker.emqx.io:8084/mqtt', 3500);
+      if (!mqttOk) {
+        await this.connectMqtt('wss://broker.hivemq.com:8884/mqtt', 3500);
+      }
       this.connectNtfySse();
     },
 
@@ -305,60 +319,90 @@
       };
     },
 
-    connectMqtt() {
-      if (typeof window.mqtt === 'undefined') return;
-      const clientId = 'dl-' + state.myId + '-' + Math.random().toString(36).slice(2, 7);
-      let client;
-      try {
-        client = window.mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
-          clientId,
-          clean: true,
-          connectTimeout: 5000,
-          reconnectPeriod: 0, // Never spam errors if blocked on a network
-          keepalive: 30
+    connectMqtt(brokerUrl = 'wss://broker.emqx.io:8084/mqtt', timeoutMs = 4000) {
+      return new Promise((resolve) => {
+        if (typeof window.mqtt === 'undefined') {
+          resolve(false);
+          return;
+        }
+        const clientId = 'dl-' + state.myId + '-' + Math.random().toString(36).slice(2, 7);
+        let client;
+        let settled = false;
+        try {
+          client = window.mqtt.connect(brokerUrl, {
+            clientId,
+            clean: true,
+            connectTimeout: timeoutMs,
+            reconnectPeriod: 0, // Never spam errors if blocked on a network
+            keepalive: 30
+          });
+        } catch {
+          resolve(false);
+          return;
+        }
+
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            try { client.end(true); } catch {}
+            resolve(false);
+          }
+        }, timeoutMs);
+
+        let hasConnectedOnce = false;
+        const inboxTopic = this.mqttPrefix + sanitizeId(state.myId);
+
+        client.on('connect', () => {
+          client.subscribe(inboxTopic, { qos: 0 }, (err) => {
+            if (!err) {
+              hasConnectedOnce = true;
+              this.mqttClient = client;
+              this.mqttConnected = true;
+              client.options.reconnectPeriod = 4000;
+              this.updateGlobalStatus();
+              if (!settled) {
+                settled = true;
+                clearTimeout(timer);
+                resolve(true);
+              }
+            }
+          });
         });
-      } catch {
-        return;
-      }
 
-      let hasConnectedOnce = false;
-      const inboxTopic = this.mqttPrefix + sanitizeId(state.myId);
+        client.on('message', (_topic, payloadBuf) => {
+          try {
+            const payload = JSON.parse(payloadBuf.toString());
+            this.dispatch(payload);
+          } catch {}
+        });
 
-      client.on('connect', () => {
-        client.subscribe(inboxTopic, { qos: 0 }, (err) => {
-          if (!err) {
-            hasConnectedOnce = true;
-            this.mqttClient = client;
-            this.mqttConnected = true;
-            client.options.reconnectPeriod = 4000;
+        client.on('offline', () => {
+          if (this.mqttClient === client) {
+            this.mqttConnected = false;
             this.updateGlobalStatus();
           }
         });
-      });
 
-      client.on('message', (_topic, payloadBuf) => {
-        try {
-          const payload = JSON.parse(payloadBuf.toString());
-          this.dispatch(payload);
-        } catch {}
-      });
+        client.on('close', () => {
+          if (this.mqttClient === client) {
+            this.mqttConnected = false;
+            this.updateGlobalStatus();
+          }
+        });
 
-      client.on('offline', () => {
-        this.mqttConnected = false;
-        this.updateGlobalStatus();
-      });
-
-      client.on('close', () => {
-        this.mqttConnected = false;
-        this.updateGlobalStatus();
-      });
-
-      client.on('error', () => {
-        this.mqttConnected = false;
-        if (!hasConnectedOnce) {
-          try { client.end(true); } catch {}
-        }
-        this.updateGlobalStatus();
+        client.on('error', () => {
+          if (!hasConnectedOnce) {
+            try { client.end(true); } catch {}
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              resolve(false);
+            }
+          } else if (this.mqttClient === client) {
+            this.mqttConnected = false;
+            this.updateGlobalStatus();
+          }
+        });
       });
     },
 
@@ -502,7 +546,9 @@
 
   // ===== PWA Install & Service Worker =====
   if ('serviceWorker' in navigator && !isAndroidApp) {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.register('/sw.js').then((reg) => {
+      reg.update().catch(() => {});
+    }).catch(() => {});
   }
 
   window.addEventListener('beforeinstallprompt', (e) => {
@@ -796,6 +842,40 @@
         break;
       }
 
+      case 'need-relay-frames': {
+        if (state.role === 'host' && msg.sessionId === state.sessionId) {
+          if (msg.active) startRelayFrameHost();
+          else stopRelayFrameHost();
+        }
+        break;
+      }
+
+      case 'relay-frame': {
+        if (state.role === 'viewer' && msg.sessionId === state.sessionId && msg.dataUrl) {
+          const video = $('remoteVideo');
+          if (!video.videoWidth) {
+            const img = $('remoteFallbackImg');
+            img.src = msg.dataUrl;
+            img.classList.remove('hidden');
+            $('stageOverlay').classList.add('hidden');
+            $('btnTapToPlay').classList.add('hidden');
+            $('sessionStats').textContent = 'Relay Stream · Encrypted';
+          } else {
+            SignalingClient.sendTo(state.peerId, { type: 'need-relay-frames', sessionId: state.sessionId, active: false });
+          }
+        }
+        break;
+      }
+
+      case 'pointer-tap':
+      case 'draw-seg':
+      case 'draw-clear': {
+        if (state.inSession && msg.sessionId === state.sessionId) {
+          handleDataMessage(msg);
+        }
+        break;
+      }
+
       case 'session-ended': {
         if (state.inSession && (!msg.sessionId || msg.sessionId === state.sessionId)) {
           toast(msg.reason || 'Remote device ended the session.', 'info');
@@ -991,6 +1071,64 @@
     }, 3200);
   }
 
+  function startRelayFrameHost() {
+    stopRelayFrameHost();
+    const video = $('remoteVideo');
+    const c = document.createElement('canvas');
+    const ctx = c.getContext('2d');
+    state.relayFrameTimer = setInterval(() => {
+      if (!state.inSession || state.role !== 'host' || !state.peerId) {
+        stopRelayFrameHost();
+        return;
+      }
+      if (!video.videoWidth || !video.videoHeight) return;
+      const maxW = 640;
+      const scale = video.videoWidth > maxW ? (maxW / video.videoWidth) : 1;
+      c.width = Math.round(video.videoWidth * scale);
+      c.height = Math.round(video.videoHeight * scale);
+      ctx.drawImage(video, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL('image/jpeg', 0.48);
+      if (SignalingClient.mqttClient && SignalingClient.mqttConnected) {
+        SignalingClient.mqttClient.publish(
+          SignalingClient.mqttPrefix + sanitizeId(state.peerId),
+          JSON.stringify({
+            type: 'relay-frame',
+            sessionId: state.sessionId,
+            dataUrl,
+            fromId: state.myId,
+            _mid: Math.random().toString(36).slice(2, 10)
+          }),
+          { qos: 0 }
+        );
+      }
+    }, 320);
+  }
+
+  function stopRelayFrameHost() {
+    if (state.relayFrameTimer) {
+      clearInterval(state.relayFrameTimer);
+      state.relayFrameTimer = null;
+    }
+  }
+
+  function scheduleViewerRelayFallback() {
+    clearTimeout(state.relayFallbackCheckTimer);
+    state.relayFallbackCheckTimer = setTimeout(() => {
+      if (!state.inSession || state.role !== 'viewer') return;
+      const video = $('remoteVideo');
+      const img = $('remoteFallbackImg');
+      const hasImg = img && !img.classList.contains('hidden');
+      if (!video.videoWidth && !hasImg && state.peerId) {
+        $('stageOverlayText').textContent = 'Direct P2P slow/blocked — switching to Relay Stream...';
+        SignalingClient.sendTo(state.peerId, {
+          type: 'need-relay-frames',
+          sessionId: state.sessionId,
+          active: true
+        });
+      }
+    }, 6500);
+  }
+
   // ===== Native WebRTC PeerConnection & DataChannel =====
   function createPeerConnection(targetId, sessionId) {
     const pc = new RTCPeerConnection(ICE_CONFIG);
@@ -1062,6 +1200,7 @@
           $('btnTapToPlay').classList.add('hidden');
           resizeOverlayCanvas();
           dcSend({ type: 'need-dc-frames', active: false });
+          SignalingClient.sendTo(state.peerId, { type: 'need-relay-frames', sessionId: state.sessionId, active: false });
         }
       };
       video.onplaying = video.onloadedmetadata;
@@ -1114,6 +1253,8 @@
   function dcSend(obj) {
     if (state.dc && state.dc.readyState === 'open') {
       state.dc.send(JSON.stringify(obj));
+    } else if (state.inSession && state.peerId && (obj.type === 'pointer-tap' || obj.type === 'draw-seg' || obj.type === 'draw-clear')) {
+      SignalingClient.sendTo(state.peerId, { ...obj, sessionId: state.sessionId });
     }
   }
 
@@ -1179,11 +1320,13 @@
     state.permissions = permissions || { control: true, audio: true, fileTransfer: true, chat: true };
 
     enterSessionUI('VIEWING', targetName);
+    $('stageOverlayText').textContent = 'Accepted! Waiting for host to share screen...';
     $('hostBanner').classList.add('hidden');
     $('hostBoardBar').classList.add('hidden');
     $('remoteNavBar').classList.toggle('hidden', !peerIsNativeAndroid);
 
     state.pc = createPeerConnection(targetId, sessionId);
+    scheduleViewerRelayFallback();
     startStatsPolling();
   }
 
@@ -1244,7 +1387,9 @@
     }
     stopCanvasPump();
     stopDcFrameFallbackHost();
+    stopRelayFrameHost();
     clearTimeout(state.dcFallbackCheckTimer);
+    clearTimeout(state.relayFallbackCheckTimer);
     clearInterval(state.statsTimer);
     state.statsTimer = null;
 
@@ -1290,6 +1435,11 @@
   function startStatsPolling() {
     clearInterval(state.statsTimer);
     state.statsTimer = setInterval(async () => {
+      const img = $('remoteFallbackImg');
+      if (img && !img.classList.contains('hidden') && img.naturalWidth > 0) {
+        $('sessionStats').textContent = `${img.naturalWidth}×${img.naturalHeight} · Relay Stream`;
+        return;
+      }
       if (!state.pc) return;
       try {
         const stats = await state.pc.getStats();
@@ -1308,7 +1458,8 @@
         if (w && h) parts.push(`${w}×${h}`);
         if (fps) parts.push(`${fps} fps`);
         if (rttMs !== null) parts.push(`${rttMs} ms`);
-        parts.push('P2P Encrypted');
+        const ice = state.pc.iceConnectionState;
+        parts.push((ice === 'connected' || ice === 'completed') ? 'P2P Encrypted' : `ICE: ${ice || 'connecting'}`);
         $('sessionStats').textContent = parts.join(' · ');
       } catch {}
     }, 2000);

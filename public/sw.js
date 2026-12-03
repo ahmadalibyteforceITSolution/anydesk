@@ -1,9 +1,5 @@
-const CACHE_NAME = 'desklink-v9';
-const ASSETS = [
-  '/',
-  '/index.html',
-  '/css/styles.css',
-  '/js/app.js',
+const CACHE_NAME = 'desklink-v10';
+const STATIC_ASSETS = [
   '/manifest.json',
   '/icons/icon.svg',
   '/icons/icon-192.png',
@@ -12,7 +8,7 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).catch(() => {})
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => {})
   );
   self.skipWaiting();
 });
@@ -37,23 +33,20 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Only handle same-origin http/https requests; never intercept extensions or cross-origin SSE/signaling
+  // Only cache same-origin static icons/manifest; always fetch HTML/CSS/JS fresh from network
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/')) return;
-  const accept = request.headers.get('accept') || '';
-  if (accept.includes('text/event-stream')) return;
+  if (!url.pathname.startsWith('/icons/') && url.pathname !== '/manifest.json') return;
 
   event.respondWith(
-    fetch(request)
-      .then((response) => {
+    caches.match(request).then((cached) => {
+      if (cached) return cached;
+      return fetch(request).then((response) => {
         if (response && response.status === 200 && response.type === 'basic') {
           const clone = response.clone();
-          caches.open(CACHE_NAME)
-            .then((cache) => cache.put(request, clone))
-            .catch(() => {});
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
         }
         return response;
-      })
-      .catch(() => caches.match(request))
+      });
+    })
   );
 });
