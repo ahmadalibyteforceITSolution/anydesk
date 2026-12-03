@@ -149,24 +149,74 @@
     $('serverStatusText').textContent = text;
   }
 
-  // ===== Unified Zero-Error Signaling Client =====
+  // ===== Dual-Channel Zero-Error Signaling Client =====
   // 1. Local WebSocket (server.js) if /api/info reports wsEnabled: true
-  // 2. Port-443 HTTPS ntfy.sh SSE + batched POST (works identically across Desktop, Mobile 4G/5G, Vercel, and Android APK!)
+  // 2. Global: EMQX MQTT-over-WSS (primary, no payload limit) + Port-443 ntfy.sh SSE/POST (backup)
   const SignalingClient = {
-    mode: null, // 'ws' | 'ntfy'
+    mode: null, // 'ws' | 'global'
     ws: null,
     sse: null,
+    mqttClient: null,
+    mqttConnected: false,
+    sseConnected: false,
     onMsgHandler: null,
     stopped: false,
     ntfyPrefix: 'dl-sig-ahmad-v2-',
+    mqttPrefix: 'desklink/v2/inbox/',
     iceBuffer: new Map(), // targetId -> { sessionId, candidates: [], timer }
+    chunkMap: new Map(), // cid -> { parts: [], count: 0, total }
+    seenIds: new Set(),
+    peerHasMqtt: new Map(), // peerId -> boolean
 
     onMessage(fn) {
       this.onMsgHandler = fn;
     },
 
+    updateGlobalStatus() {
+      if (this.mode !== 'global') return;
+      if (this.mqttConnected || this.sseConnected) {
+        setServerStatus(true, 'Ready · Global P2P');
+      } else {
+        setServerStatus(false, 'Connecting...');
+      }
+    },
+
     dispatch(msg) {
-      if (this.onMsgHandler && msg && typeof msg === 'object') {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.__chunk && msg.cid) {
+        let entry = this.chunkMap.get(msg.cid);
+        if (!entry) {
+          entry = { parts: new Array(msg.total), count: 0, total: msg.total };
+          this.chunkMap.set(msg.cid, entry);
+        }
+        if (entry.parts[msg.idx] === undefined) {
+          entry.parts[msg.idx] = msg.data;
+          entry.count++;
+        }
+        if (entry.count >= entry.total) {
+          this.chunkMap.delete(msg.cid);
+          try {
+            const full = JSON.parse(entry.parts.join(''));
+            this.dispatch(full);
+          } catch {}
+        }
+        return;
+      }
+
+      if (msg._mid) {
+        if (this.seenIds.has(msg._mid)) return;
+        this.seenIds.add(msg._mid);
+        if (this.seenIds.size > 200) {
+          const first = this.seenIds.values().next().value;
+          this.seenIds.delete(first);
+        }
+      }
+
+      if (msg.fromId && typeof msg.hasMqtt === 'boolean') {
+        this.peerHasMqtt.set(sanitizeId(msg.fromId), msg.hasMqtt);
+      }
+
+      if (this.onMsgHandler) {
         this.onMsgHandler(msg);
       }
     },
@@ -192,7 +242,9 @@
         } catch {}
       }
 
-      // Step 2: Connect to unified HTTPS port-443 SSE signaling channel
+      // Step 2: Start both EMQX MQTT-WSS (fast, unlimited payload) + ntfy.sh Port-443 SSE (carrier-safe backup)
+      this.mode = 'global';
+      this.connectMqtt();
       this.connectNtfySse();
     },
 
@@ -253,8 +305,64 @@
       };
     },
 
+    connectMqtt() {
+      if (typeof window.mqtt === 'undefined') return;
+      const clientId = 'dl-' + state.myId + '-' + Math.random().toString(36).slice(2, 7);
+      let client;
+      try {
+        client = window.mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+          clientId,
+          clean: true,
+          connectTimeout: 5000,
+          reconnectPeriod: 0, // Never spam errors if blocked on a network
+          keepalive: 30
+        });
+      } catch {
+        return;
+      }
+
+      let hasConnectedOnce = false;
+      const inboxTopic = this.mqttPrefix + sanitizeId(state.myId);
+
+      client.on('connect', () => {
+        client.subscribe(inboxTopic, { qos: 0 }, (err) => {
+          if (!err) {
+            hasConnectedOnce = true;
+            this.mqttClient = client;
+            this.mqttConnected = true;
+            client.options.reconnectPeriod = 4000;
+            this.updateGlobalStatus();
+          }
+        });
+      });
+
+      client.on('message', (_topic, payloadBuf) => {
+        try {
+          const payload = JSON.parse(payloadBuf.toString());
+          this.dispatch(payload);
+        } catch {}
+      });
+
+      client.on('offline', () => {
+        this.mqttConnected = false;
+        this.updateGlobalStatus();
+      });
+
+      client.on('close', () => {
+        this.mqttConnected = false;
+        this.updateGlobalStatus();
+      });
+
+      client.on('error', () => {
+        this.mqttConnected = false;
+        if (!hasConnectedOnce) {
+          try { client.end(true); } catch {}
+        }
+        this.updateGlobalStatus();
+      });
+    },
+
     connectNtfySse() {
-      this.mode = 'ntfy';
       if (this.sse) {
         try { this.sse.close(); } catch {}
       }
@@ -263,7 +371,8 @@
       this.sse = sse;
 
       sse.onopen = () => {
-        setServerStatus(true, 'Ready · Global P2P');
+        this.sseConnected = true;
+        this.updateGlobalStatus();
       };
 
       sse.onmessage = (event) => {
@@ -277,40 +386,90 @@
       };
 
       sse.onerror = () => {
+        this.sseConnected = false;
+        this.updateGlobalStatus();
         if (sse.readyState === EventSource.CLOSED) {
-          setServerStatus(false, 'Reconnecting...');
           setTimeout(() => {
-            if (!this.stopped && this.mode === 'ntfy') this.connectNtfySse();
+            if (!this.stopped && this.mode === 'global') this.connectNtfySse();
           }, 3000);
-        } else {
-          setServerStatus(false, 'Reconnecting...');
         }
       };
     },
 
     async postNtfy(targetId, msg) {
       const topic = this.ntfyPrefix + sanitizeId(targetId);
-      try {
-        const res = await fetch(`https://ntfy.sh/${topic}`, {
-          method: 'POST',
-          body: JSON.stringify(msg)
-        });
-        return res.ok;
-      } catch {
-        return false;
+      const raw = JSON.stringify(msg);
+      const CHUNK_LIMIT = 1500;
+      if (raw.length <= CHUNK_LIMIT) {
+        try {
+          const res = await fetch(`https://ntfy.sh/${topic}`, {
+            method: 'POST',
+            body: raw
+          });
+          return res.ok;
+        } catch {
+          return false;
+        }
       }
+
+      const total = Math.ceil(raw.length / CHUNK_LIMIT);
+      const cid = Math.random().toString(36).slice(2, 10);
+      for (let i = 0; i < total; i++) {
+        const chunkPayload = JSON.stringify({
+          __chunk: true,
+          cid,
+          idx: i,
+          total,
+          data: raw.slice(i * CHUNK_LIMIT, (i + 1) * CHUNK_LIMIT)
+        });
+        try {
+          const res = await fetch(`https://ntfy.sh/${topic}`, {
+            method: 'POST',
+            body: chunkPayload
+          });
+          if (!res.ok) return false;
+        } catch {
+          return false;
+        }
+        if (i + 1 < total) {
+          await new Promise((r) => setTimeout(r, 80));
+        }
+      }
+      return true;
+    },
+
+    async deliverGlobal(clean, msg) {
+      let ok = false;
+      const peerCanMqtt = this.peerHasMqtt.get(clean);
+
+      if (this.mqttClient && this.mqttConnected) {
+        this.mqttClient.publish(this.mqttPrefix + clean, JSON.stringify(msg), { qos: 0 });
+        ok = true;
+      }
+
+      // Mirror over ntfy if peer doesn't have MQTT or for initial handshake / fallback
+      if (!ok || peerCanMqtt !== true) {
+        const ntfyOk = await this.postNtfy(clean, msg);
+        ok = ok || ntfyOk;
+      }
+      return ok;
     },
 
     async sendTo(targetId, payload) {
       const clean = sanitizeId(targetId);
-      const msg = { ...payload, fromId: state.myId };
+      const msg = {
+        ...payload,
+        fromId: state.myId,
+        hasMqtt: this.mqttConnected,
+        _mid: Math.random().toString(36).slice(2, 10)
+      };
 
       if (this.mode === 'ws' && this.ws && this.ws.readyState === WebSocket.OPEN) {
         this.ws.send(JSON.stringify({ type: 'relay', toId: clean, payload: msg }));
         return true;
       }
 
-      // Batch ICE candidates when posting over HTTPS so we stay way under rate limits
+      // Batch ICE candidates to avoid rapid bursts on HTTPS fallback
       if (payload.type === 'rtc-ice' && payload.candidate) {
         let entry = this.iceBuffer.get(clean);
         if (!entry) {
@@ -323,11 +482,13 @@
             const batch = entry.candidates.splice(0);
             entry.timer = null;
             if (batch.length) {
-              this.postNtfy(clean, {
+              this.deliverGlobal(clean, {
                 type: 'rtc-ice-batch',
                 sessionId: entry.sessionId,
                 candidates: batch,
-                fromId: state.myId
+                fromId: state.myId,
+                hasMqtt: this.mqttConnected,
+                _mid: Math.random().toString(36).slice(2, 10)
               });
             }
           }, 180);
@@ -335,7 +496,7 @@
         return true;
       }
 
-      return this.postNtfy(clean, msg);
+      return this.deliverGlobal(clean, msg);
     }
   };
 
@@ -1529,7 +1690,7 @@
     };
 
     $('btnShareLink').onclick = async () => {
-      const origin = isAndroidApp ? 'https://anydesk-theta.vercel.app' : location.origin;
+      const origin = isAndroidApp ? 'https://anydesk-five.vercel.app' : location.origin;
       const shareUrl = `${origin}/?connect=${state.myId}`;
       if (navigator.share) {
         try {
@@ -1744,7 +1905,7 @@
 
     $('btnOpenQr').onclick = async () => {
       $('qrModal').classList.remove('hidden');
-      const origin = isAndroidApp ? 'https://anydesk-theta.vercel.app' : location.origin;
+      const origin = isAndroidApp ? 'https://anydesk-five.vercel.app' : location.origin;
       const fallbackUrl = `${origin}/?connect=${state.myId}`;
       try {
         if (isAndroidApp) throw new Error('apk');
