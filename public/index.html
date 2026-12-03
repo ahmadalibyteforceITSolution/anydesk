@@ -155,6 +155,7 @@
       <!-- Main Video & Interactive Overlay Stage -->
       <div class="stage-container" id="stageContainer">
         <video id="remoteVideo" autoplay playsinline muted></video>
+        <img id="remoteFallbackImg" class="remote-fallback-img hidden" alt="Remote screen" />
         <canvas id="overlayCanvas" class="overlay-canvas"></canvas>
         <div id="remotePointer" class="remote-pointer hidden"></div>
 
@@ -162,6 +163,7 @@
         <div id="stageOverlay" class="stage-overlay">
           <div class="spinner"></div>
           <div id="stageOverlayText">Establishing encrypted WebRTC connection...</div>
+          <button type="button" id="btnTapToPlay" class="btn btn-primary btn-sm hidden">Tap to View Screen</button>
         </div>
 
         <!-- Host Photo / Interactive Board Controls -->

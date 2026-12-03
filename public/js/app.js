@@ -109,6 +109,8 @@
     currentSourceMode: 'screen',
     statsTimer: null,
     canvasPumpTimer: null,
+    dcFrameTimer: null,
+    dcFallbackCheckTimer: null,
     pendingIncoming: null, // { fromId, fromName, fromDeviceType, sessionId }
     pendingOutgoing: null, // { targetId, sessionId, timer }
 
@@ -134,22 +136,7 @@
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'stun:openrelay.metered.ca:80' },
-      {
-        urls: 'turn:openrelay.metered.ca:80',
-        username: 'openrelayproject',
-        credential: 'openrelayproject'
-      },
-      {
-        urls: 'turn:openrelay.metered.ca:443',
-        username: 'openrelayproject',
-        credential: 'openrelayproject'
-      },
-      {
-        urls: 'turns:openrelay.metered.ca:443?transport=tcp',
-        username: 'openrelayproject',
-        credential: 'openrelayproject'
-      }
+      { urls: 'stun:stun.cloudflare.com:3478' }
     ],
     iceCandidatePoolSize: 4
   };
@@ -732,8 +719,13 @@
       if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
         try {
           const stream = await navigator.mediaDevices.getDisplayMedia({
-            video: { ...vc, cursor: 'always' },
-            audio: true
+            video: {
+              width: { ideal: 1280, max: 1280 },
+              height: { ideal: 720, max: 720 },
+              frameRate: { ideal: 20, max: 24 },
+              cursor: 'always'
+            },
+            audio: false
           });
           return { stream, actualMode: 'screen' };
         } catch {
@@ -778,6 +770,66 @@
     return 'Photo / Board';
   }
 
+  function preferCompatibleVideoCodec(pc) {
+    try {
+      if (typeof RTCRtpSender === 'undefined' || !RTCRtpSender.getCapabilities) return;
+      const caps = RTCRtpSender.getCapabilities('video');
+      if (!caps || !caps.codecs) return;
+      const vp8 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === 'video/vp8');
+      const h264 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === 'video/h264');
+      const rest = caps.codecs.filter((c) => {
+        const m = c.mimeType.toLowerCase();
+        return m !== 'video/vp8' && m !== 'video/h264';
+      });
+      const ordered = [...vp8, ...h264, ...rest];
+      pc.getTransceivers().forEach((t) => {
+        if (t.sender?.track?.kind === 'video' && typeof t.setCodecPreferences === 'function') {
+          t.setCodecPreferences(ordered);
+        }
+      });
+    } catch {}
+  }
+
+  function startDcFrameFallbackHost() {
+    stopDcFrameFallbackHost();
+    const video = $('remoteVideo');
+    const c = document.createElement('canvas');
+    const ctx = c.getContext('2d');
+    state.dcFrameTimer = setInterval(() => {
+      if (!state.inSession || state.role !== 'host' || !state.dc || state.dc.readyState !== 'open') {
+        stopDcFrameFallbackHost();
+        return;
+      }
+      if (!video.videoWidth || !video.videoHeight) return;
+      if (state.dc.bufferedAmount > 256 * 1024) return;
+      const maxW = 540;
+      const scale = video.videoWidth > maxW ? (maxW / video.videoWidth) : 1;
+      c.width = Math.round(video.videoWidth * scale);
+      c.height = Math.round(video.videoHeight * scale);
+      ctx.drawImage(video, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL('image/jpeg', 0.55);
+      dcSend({ type: 'dc-frame', dataUrl });
+    }, 125);
+  }
+
+  function stopDcFrameFallbackHost() {
+    if (state.dcFrameTimer) {
+      clearInterval(state.dcFrameTimer);
+      state.dcFrameTimer = null;
+    }
+  }
+
+  function scheduleViewerDcFallbackCheck() {
+    clearTimeout(state.dcFallbackCheckTimer);
+    state.dcFallbackCheckTimer = setTimeout(() => {
+      if (!state.inSession || state.role !== 'viewer') return;
+      const video = $('remoteVideo');
+      if (!video.videoWidth && state.dc && state.dc.readyState === 'open') {
+        dcSend({ type: 'need-dc-frames', active: true });
+      }
+    }, 3200);
+  }
+
   // ===== Native WebRTC PeerConnection & DataChannel =====
   function createPeerConnection(targetId, sessionId) {
     const pc = new RTCPeerConnection(ICE_CONFIG);
@@ -802,15 +854,18 @@
       const st = pc.connectionState || pc.iceConnectionState;
       const ice = pc.iceConnectionState;
       if (st === 'connected' || ice === 'connected' || ice === 'completed') {
-        $('stageOverlay').classList.add('hidden');
+        const video = $('remoteVideo');
+        if (state.role === 'host' || video.videoWidth > 0) {
+          $('stageOverlay').classList.add('hidden');
+        }
         toast('Encrypted P2P connection active!', 'success', 2200);
       } else if (ice === 'checking' || st === 'connecting') {
-        $('stageOverlayText').textContent = 'Connecting across network (STUN/TURN)...';
+        $('stageOverlayText').textContent = 'Connecting across network...';
       } else if (st === 'failed' || ice === 'failed') {
         $('sessionStats').textContent = 'Connection failed — retry';
         $('stageOverlay').classList.remove('hidden');
-        $('stageOverlayText').textContent = 'Network blocked direct P2P & relay. Please try again.';
-        toast('P2P connection failed (network/firewall).', 'error', 3500);
+        $('stageOverlayText').textContent = 'Direct P2P blocked between these two networks. Connect both devices to Wi-Fi or add a TURN server.';
+        toast('P2P connection failed (network/firewall).', 'error', 4000);
       } else if (st === 'disconnected' || ice === 'disconnected') {
         $('sessionStats').textContent = 'Reconnecting P2P...';
       }
@@ -823,13 +878,36 @@
       const video = $('remoteVideo');
       video.setAttribute('playsinline', '');
       video.setAttribute('webkit-playsinline', '');
-      const stream = e.streams[0] || new MediaStream([e.track]);
+      const stream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
       if (video.srcObject !== stream) {
         video.srcObject = stream;
-        video.muted = !state.audioEnabled;
-        video.play().catch(() => {});
-        $('stageOverlay').classList.add('hidden');
-        resizeOverlayCanvas();
+      }
+      // Keep muted for guaranteed mobile autoplay; user can toggle Audio button later
+      video.muted = true;
+      const tryPlay = () => {
+        video.play().then(() => {
+          $('btnTapToPlay').classList.add('hidden');
+        }).catch(() => {
+          $('stageOverlay').classList.remove('hidden');
+          $('stageOverlayText').textContent = 'Remote screen ready — tap below to view';
+          $('btnTapToPlay').classList.remove('hidden');
+        });
+      };
+
+      video.onloadedmetadata = () => {
+        if (video.videoWidth > 0) {
+          $('remoteFallbackImg').classList.add('hidden');
+          $('stageOverlay').classList.add('hidden');
+          $('btnTapToPlay').classList.add('hidden');
+          resizeOverlayCanvas();
+          dcSend({ type: 'need-dc-frames', active: false });
+        }
+      };
+      video.onplaying = video.onloadedmetadata;
+
+      if (e.track.kind === 'video') {
+        tryPlay();
+        scheduleViewerDcFallbackCheck();
       }
     };
 
@@ -849,6 +927,9 @@
       sys.className = 'chat-system';
       sys.textContent = 'Encrypted DataChannel connected.';
       $('chatMessages').appendChild(sys);
+      if (state.role === 'viewer') {
+        scheduleViewerDcFallbackCheck();
+      }
     };
 
     dc.onmessage = (e) => {
@@ -911,6 +992,7 @@
     const pc = createPeerConnection(callerId, sessionId);
     state.pc = pc;
     stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+    preferCompatibleVideoCodec(pc);
 
     const dc = pc.createDataChannel('desklink-data', { ordered: true });
     setupDataChannel(dc);
@@ -1000,6 +1082,8 @@
       });
     }
     stopCanvasPump();
+    stopDcFrameFallbackHost();
+    clearTimeout(state.dcFallbackCheckTimer);
     clearInterval(state.statsTimer);
     state.statsTimer = null;
 
@@ -1021,6 +1105,9 @@
     }
 
     $('remoteVideo').srcObject = null;
+    $('remoteFallbackImg').src = '';
+    $('remoteFallbackImg').classList.add('hidden');
+    $('btnTapToPlay').classList.add('hidden');
     clearOverlayCanvas();
     $('remotePointer').classList.add('hidden');
     $('remoteNavBar').classList.add('hidden');
@@ -1080,9 +1167,11 @@
 
   function getRenderedVideoRect() {
     const video = $('remoteVideo');
+    const img = $('remoteFallbackImg');
     const stage = $('stageContainer').getBoundingClientRect();
-    const vw = video.videoWidth || stage.width;
-    const vh = video.videoHeight || stage.height;
+    const useImg = img && !img.classList.contains('hidden') && img.naturalWidth > 0;
+    const vw = useImg ? img.naturalWidth : (video.videoWidth || stage.width);
+    const vh = useImg ? img.naturalHeight : (video.videoHeight || stage.height);
     const videoRatio = vw / vh;
     const stageRatio = stage.width / stage.height;
 
@@ -1211,6 +1300,26 @@
   function handleDataMessage(msg) {
     if (!msg || typeof msg !== 'object') return;
     switch (msg.type) {
+      case 'need-dc-frames':
+        if (state.role === 'host') {
+          if (msg.active) startDcFrameFallbackHost();
+          else stopDcFrameFallbackHost();
+        }
+        break;
+      case 'dc-frame':
+        if (state.role === 'viewer' && msg.dataUrl) {
+          const video = $('remoteVideo');
+          if (!video.videoWidth) {
+            const img = $('remoteFallbackImg');
+            img.src = msg.dataUrl;
+            img.classList.remove('hidden');
+            $('stageOverlay').classList.add('hidden');
+            $('btnTapToPlay').classList.add('hidden');
+          } else {
+            dcSend({ type: 'need-dc-frames', active: false });
+          }
+        }
+        break;
       case 'pointer-move':
         showRemotePointer(msg.x, msg.y);
         break;
@@ -1537,6 +1646,14 @@
     };
     $('btnEndSession').onclick = () => cleanupSession(true);
     $('btnSwitchSource').onclick = switchHostSource;
+    $('btnTapToPlay').onclick = () => {
+      const v = $('remoteVideo');
+      v.muted = true;
+      v.play().then(() => {
+        $('stageOverlay').classList.add('hidden');
+        $('btnTapToPlay').classList.add('hidden');
+      }).catch(() => {});
+    };
 
     $('btnToggleAudio').onclick = () => {
       state.audioEnabled = !state.audioEnabled;
