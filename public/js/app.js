@@ -108,6 +108,7 @@
     localStream: null,
     currentSourceMode: 'screen',
     statsTimer: null,
+    canvasPumpTimer: null,
     pendingIncoming: null, // { fromId, fromName, fromDeviceType, sessionId }
     pendingOutgoing: null, // { targetId, sessionId, timer }
 
@@ -133,9 +134,24 @@
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'stun:stun2.l.google.com:19302' },
-      { urls: 'stun:stun3.l.google.com:19302' }
-    ]
+      { urls: 'stun:openrelay.metered.ca:80' },
+      {
+        urls: 'turn:openrelay.metered.ca:80',
+        username: 'openrelayproject',
+        credential: 'openrelayproject'
+      },
+      {
+        urls: 'turn:openrelay.metered.ca:443',
+        username: 'openrelayproject',
+        credential: 'openrelayproject'
+      },
+      {
+        urls: 'turns:openrelay.metered.ca:443?transport=tcp',
+        username: 'openrelayproject',
+        credential: 'openrelayproject'
+      }
+    ],
+    iceCandidatePoolSize: 4
   };
 
   // ===== Status Pill =====
@@ -146,21 +162,17 @@
     $('serverStatusText').textContent = text;
   }
 
-  // ===== Multi-Transport Zero-Error Signaling Client =====
+  // ===== Unified Zero-Error Signaling Client =====
   // 1. Local WebSocket (server.js) if /api/info reports wsEnabled: true
-  // 2. MQTT-over-WSS (EMQX -> HiveMQ) for Vercel / Android APK with zero retry spam
-  // 3. HTTPS /api/signal relay fallback on standard port 443
+  // 2. Port-443 HTTPS ntfy.sh SSE + batched POST (works identically across Desktop, Mobile 4G/5G, Vercel, and Android APK!)
   const SignalingClient = {
-    mode: null, // 'ws' | 'mqtt' | 'http'
+    mode: null, // 'ws' | 'ntfy'
     ws: null,
-    mqttClient: null,
-    pollTimer: null,
+    sse: null,
     onMsgHandler: null,
-    isFastPolling: false,
     stopped: false,
-    apiBase: (location.protocol === 'https:' && location.hostname === 'appassets.androidplatform.net')
-      ? 'https://anydesk-theta.vercel.app'
-      : '',
+    ntfyPrefix: 'dl-sig-ahmad-v2-',
+    iceBuffer: new Map(), // targetId -> { sessionId, candidates: [], timer }
 
     onMessage(fn) {
       this.onMsgHandler = fn;
@@ -177,7 +189,7 @@
       setServerStatus(false, 'Connecting...');
 
       // Step 1: Probe same-origin /api/info for local Node.js WebSocket server
-      if (!this.apiBase) {
+      if (location.hostname !== 'appassets.androidplatform.net') {
         try {
           const ctrl = new AbortController();
           const t = setTimeout(() => ctrl.abort(), 1500);
@@ -193,20 +205,8 @@
         } catch {}
       }
 
-      // Step 2: Try public MQTT-over-WSS brokers cleanly (no infinite reconnect loops)
-      if (typeof window.mqtt !== 'undefined') {
-        const brokers = [
-          'wss://broker.emqx.io:8084/mqtt',
-          'wss://broker.hivemq.com:8884/mqtt'
-        ];
-        for (const url of brokers) {
-          const ok = await this.probeMqttBroker(url);
-          if (ok) return;
-        }
-      }
-
-      // Step 3: Fallback to HTTPS /api/signal serverless relay
-      this.startHttpRelay();
+      // Step 2: Connect to unified HTTPS port-443 SSE signaling channel
+      this.connectNtfySse();
     },
 
     connectLocalWs() {
@@ -266,105 +266,52 @@
       };
     },
 
-    probeMqttBroker(brokerUrl) {
-      return new Promise((resolve) => {
-        let settled = false;
-        const clientId = 'dl-' + state.myId + '-' + Math.random().toString(36).slice(2, 7);
-        let client;
+    connectNtfySse() {
+      this.mode = 'ntfy';
+      if (this.sse) {
+        try { this.sse.close(); } catch {}
+      }
+      const topic = this.ntfyPrefix + sanitizeId(state.myId);
+      const sse = new EventSource(`https://ntfy.sh/${topic}/sse`);
+      this.sse = sse;
+
+      sse.onopen = () => {
+        setServerStatus(true, 'Ready · Global P2P');
+      };
+
+      sse.onmessage = (event) => {
         try {
-          client = window.mqtt.connect(brokerUrl, {
-            clientId,
-            clean: true,
-            connectTimeout: 4500,
-            reconnectPeriod: 0, // Zero spam during probe!
-            keepalive: 30
-          });
-        } catch {
-          resolve(false);
-          return;
-        }
-
-        const failTimer = setTimeout(() => {
-          if (!settled) {
-            settled = true;
-            try { client.end(true); } catch {}
-            resolve(false);
-          }
-        }, 4500);
-
-        const inboxTopic = `desklink/v1/inbox/${state.myId}`;
-
-        client.on('connect', () => {
-          if (settled) return;
-          client.subscribe(inboxTopic, { qos: 0 }, (err) => {
-            if (settled) return;
-            clearTimeout(failTimer);
-            if (err) {
-              settled = true;
-              try { client.end(true); } catch {}
-              resolve(false);
-              return;
-            }
-            settled = true;
-            this.mode = 'mqtt';
-            this.mqttClient = client;
-            // Enable gentle auto-reconnect only after verified working broker
-            client.options.reconnectPeriod = 4000;
-            setServerStatus(true, 'Ready · Global P2P');
-            resolve(true);
-          });
-        });
-
-        client.on('message', (_topic, payloadBuf) => {
-          try {
-            const msg = JSON.parse(payloadBuf.toString());
-            this.dispatch(msg);
-          } catch {}
-        });
-
-        client.on('reconnect', () => {
-          if (this.mqttClient === client) {
-            setServerStatus(false, 'Reconnecting...');
-          }
-        });
-
-        client.on('offline', () => {
-          if (this.mqttClient === client) {
-            setServerStatus(false, 'Reconnecting...');
-          }
-        });
-
-        client.on('error', () => {
-          if (!settled) {
-            settled = true;
-            clearTimeout(failTimer);
-            try { client.end(true); } catch {}
-            resolve(false);
-          }
-        });
-      });
-    },
-
-    startHttpRelay() {
-      this.mode = 'http';
-      setServerStatus(true, 'Ready · HTTPS Relay');
-      const poll = async () => {
-        if (this.stopped || this.mode !== 'http') return;
-        try {
-          const res = await fetch(`${this.apiBase}/api/signal?id=${encodeURIComponent(state.myId)}`, {
-            cache: 'no-store'
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data.messages)) {
-              data.messages.forEach((m) => this.dispatch(m));
-            }
+          const envelope = JSON.parse(event.data);
+          if (envelope && envelope.event === 'message' && typeof envelope.message === 'string') {
+            const payload = JSON.parse(envelope.message);
+            this.dispatch(payload);
           }
         } catch {}
-        const interval = (this.isFastPolling || state.inSession || state.pendingOutgoing) ? 450 : 1200;
-        this.pollTimer = setTimeout(poll, interval);
       };
-      poll();
+
+      sse.onerror = () => {
+        if (sse.readyState === EventSource.CLOSED) {
+          setServerStatus(false, 'Reconnecting...');
+          setTimeout(() => {
+            if (!this.stopped && this.mode === 'ntfy') this.connectNtfySse();
+          }, 3000);
+        } else {
+          setServerStatus(false, 'Reconnecting...');
+        }
+      };
+    },
+
+    async postNtfy(targetId, msg) {
+      const topic = this.ntfyPrefix + sanitizeId(targetId);
+      try {
+        const res = await fetch(`https://ntfy.sh/${topic}`, {
+          method: 'POST',
+          body: JSON.stringify(msg)
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
     },
 
     async sendTo(targetId, payload) {
@@ -376,22 +323,32 @@
         return true;
       }
 
-      if (this.mode === 'mqtt' && this.mqttClient && this.mqttClient.connected) {
-        this.mqttClient.publish(`desklink/v1/inbox/${clean}`, JSON.stringify(msg), { qos: 0 });
+      // Batch ICE candidates when posting over HTTPS so we stay way under rate limits
+      if (payload.type === 'rtc-ice' && payload.candidate) {
+        let entry = this.iceBuffer.get(clean);
+        if (!entry) {
+          entry = { sessionId: payload.sessionId, candidates: [], timer: null };
+          this.iceBuffer.set(clean, entry);
+        }
+        entry.candidates.push(payload.candidate);
+        if (!entry.timer) {
+          entry.timer = setTimeout(() => {
+            const batch = entry.candidates.splice(0);
+            entry.timer = null;
+            if (batch.length) {
+              this.postNtfy(clean, {
+                type: 'rtc-ice-batch',
+                sessionId: entry.sessionId,
+                candidates: batch,
+                fromId: state.myId
+              });
+            }
+          }, 180);
+        }
         return true;
       }
 
-      // HTTPS /api/signal fallback
-      try {
-        const res = await fetch(`${this.apiBase}/api/signal`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ toId: clean, msg })
-        });
-        return res.ok;
-      } catch {
-        return false;
-      }
+      return this.postNtfy(clean, msg);
     }
   };
 
@@ -595,7 +552,8 @@
         state.pendingIncoming = msg;
         $('incomingName').textContent = msg.fromName || 'Remote Device';
         $('incomingId').textContent = formatId(msg.fromId);
-        $('incomingShareMode').value = state.shareMode;
+        const canNativeOrDisplay = isAndroidApp || Boolean(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+        $('incomingShareMode').value = canNativeOrDisplay ? state.shareMode : (state.shareMode === 'screen' ? 'camera-rear' : state.shareMode);
         $('incomingModal').classList.remove('hidden');
         if (navigator.vibrate) navigator.vibrate([180, 100, 180]);
         break;
@@ -637,15 +595,25 @@
       }
 
       case 'rtc-offer': {
+        // Handle rare race where rtc-offer arrives slightly before connect-accepted
+        if (!state.inSession && state.pendingOutgoing && state.pendingOutgoing.sessionId === msg.sessionId) {
+          clearTimeout(state.pendingOutgoing.timer);
+          state.pendingOutgoing = null;
+          $('pendingModal').classList.add('hidden');
+          await startViewerSession(msg.fromId, 'Remote Device', msg.sessionId, {
+            control: true, audio: true, fileTransfer: true, chat: true
+          }, false);
+        }
         if (!state.inSession || state.role !== 'viewer' || !state.pc || msg.sessionId !== state.sessionId) return;
+        $('stageOverlayText').textContent = 'Negotiating encrypted P2P media stream...';
         await state.pc.setRemoteDescription(new RTCSessionDescription(msg.offer));
         await flushPendingIce();
         const answer = await state.pc.createAnswer();
         await state.pc.setLocalDescription(answer);
-        SignalingClient.sendTo(msg.fromId, {
+        await SignalingClient.sendTo(msg.fromId, {
           type: 'rtc-answer',
           sessionId: state.sessionId,
-          answer
+          answer: { type: answer.type, sdp: answer.sdp }
         });
         break;
       }
@@ -663,6 +631,19 @@
           try { await state.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch {}
         } else {
           state.pendingIce.push(msg.candidate);
+        }
+        break;
+      }
+
+      case 'rtc-ice-batch': {
+        if (!state.inSession || !state.pc || msg.sessionId !== state.sessionId || !Array.isArray(msg.candidates)) return;
+        for (const c of msg.candidates) {
+          if (!c) continue;
+          if (state.pc.remoteDescription) {
+            try { await state.pc.addIceCandidate(new RTCIceCandidate(c)); } catch {}
+          } else {
+            state.pendingIce.push(c);
+          }
         }
         break;
       }
@@ -691,6 +672,29 @@
     return { width: { ideal: 1080 }, height: { ideal: 720 }, frameRate: { ideal: 24 } };
   }
 
+  function stopCanvasPump() {
+    if (state.canvasPumpTimer) {
+      clearInterval(state.canvasPumpTimer);
+      state.canvasPumpTimer = null;
+    }
+  }
+
+  function startCanvasPump(canvas) {
+    stopCanvasPump();
+    let tick = false;
+    const ctx = canvas.getContext('2d');
+    // Keep captureStream emitting live frames continuously across Chrome/Safari/WebView
+    state.canvasPumpTimer = setInterval(() => {
+      if (!state.inSession) {
+        stopCanvasPump();
+        return;
+      }
+      tick = !tick;
+      ctx.fillStyle = tick ? '#121622' : '#131723';
+      ctx.fillRect(canvas.width - 2, canvas.height - 2, 2, 2);
+    }, 100);
+  }
+
   function initBoardCanvas() {
     const canvas = $('boardSourceCanvas');
     const ctx = canvas.getContext('2d');
@@ -704,10 +708,12 @@
     ctx.font = '22px sans-serif';
     ctx.fillText('Tap "Pick Photo / Screenshot" below', canvas.width / 2, canvas.height / 2 + 12);
     ctx.fillText('or draw live from either phone!', canvas.width / 2, canvas.height / 2 + 48);
-    return canvas.captureStream(25);
+    startCanvasPump(canvas);
+    return canvas.captureStream(15);
   }
 
   async function acquireMediaStream(mode) {
+    stopCanvasPump();
     const vc = getVideoConstraints();
     if (mode === 'screen') {
       if (isAndroidApp && window.AndroidBridge?.startScreenCapture) {
@@ -719,6 +725,7 @@
         ctx.font = 'bold 26px sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText('Starting Android Screen Share...', canvas.width / 2, canvas.height / 2);
+        startCanvasPump(canvas);
         window.AndroidBridge.startScreenCapture();
         return { stream: canvas.captureStream(15), actualMode: 'screen' };
       }
@@ -778,30 +785,44 @@
 
     pc.onicecandidate = (e) => {
       if (e.candidate) {
+        const serialized = e.candidate.toJSON ? e.candidate.toJSON() : {
+          candidate: e.candidate.candidate,
+          sdpMid: e.candidate.sdpMid,
+          sdpMLineIndex: e.candidate.sdpMLineIndex
+        };
         SignalingClient.sendTo(targetId, {
           type: 'rtc-ice',
           sessionId,
-          candidate: e.candidate
+          candidate: serialized
         });
       }
     };
 
-    pc.onconnectionstatechange = () => {
-      const st = pc.connectionState;
-      if (st === 'connected') {
+    const handleConnUpdate = () => {
+      const st = pc.connectionState || pc.iceConnectionState;
+      const ice = pc.iceConnectionState;
+      if (st === 'connected' || ice === 'connected' || ice === 'completed') {
         $('stageOverlay').classList.add('hidden');
-        SignalingClient.isFastPolling = false;
         toast('Encrypted P2P connection active!', 'success', 2200);
-      } else if (st === 'failed') {
+      } else if (ice === 'checking' || st === 'connecting') {
+        $('stageOverlayText').textContent = 'Connecting across network (STUN/TURN)...';
+      } else if (st === 'failed' || ice === 'failed') {
         $('sessionStats').textContent = 'Connection failed — retry';
-        toast('P2P connection failed (strict firewall/NAT).', 'error', 3500);
-      } else if (st === 'disconnected') {
+        $('stageOverlay').classList.remove('hidden');
+        $('stageOverlayText').textContent = 'Network blocked direct P2P & relay. Please try again.';
+        toast('P2P connection failed (network/firewall).', 'error', 3500);
+      } else if (st === 'disconnected' || ice === 'disconnected') {
         $('sessionStats').textContent = 'Reconnecting P2P...';
       }
     };
 
+    pc.onconnectionstatechange = handleConnUpdate;
+    pc.oniceconnectionstatechange = handleConnUpdate;
+
     pc.ontrack = (e) => {
       const video = $('remoteVideo');
+      video.setAttribute('playsinline', '');
+      video.setAttribute('webkit-playsinline', '');
       const stream = e.streams[0] || new MediaStream([e.track]);
       if (video.srcObject !== stream) {
         video.srcObject = stream;
@@ -899,7 +920,7 @@
     await SignalingClient.sendTo(callerId, {
       type: 'rtc-offer',
       sessionId,
-      offer
+      offer: { type: offer.type, sdp: offer.sdp }
     });
 
     startStatsPolling();
@@ -978,7 +999,7 @@
         reason: 'Remote device ended the session.'
       });
     }
-    SignalingClient.isFastPolling = false;
+    stopCanvasPump();
     clearInterval(state.statsTimer);
     state.statsTimer = null;
 

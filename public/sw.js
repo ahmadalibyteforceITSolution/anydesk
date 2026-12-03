@@ -1,4 +1,4 @@
-const CACHE_NAME = 'desklink-v3';
+const CACHE_NAME = 'desklink-v4';
 const ASSETS = [
   '/',
   '/index.html',
