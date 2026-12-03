@@ -2235,10 +2235,8 @@
     };
   }
 
-  // ===== Authentication Gate (Sign In / Create Account / Logout) =====
+  // ===== Authentication Gate (Sign In / Logout) =====
   function setupAuth() {
-    let authMode = 'signin'; // 'signin' | 'signup'
-
     const getAccounts = () => {
       try { return JSON.parse(localStorage.getItem('desklink_accounts') || '{}'); } catch { return {}; }
     };
@@ -2252,15 +2250,6 @@
       if (!msg) { box.classList.add('hidden'); box.textContent = ''; return; }
       box.textContent = msg;
       box.classList.remove('hidden');
-    };
-
-    const setAuthMode = (mode) => {
-      authMode = mode;
-      showAuthError('');
-      $('tabSignIn').classList.toggle('active', mode === 'signin');
-      $('tabSignUp').classList.toggle('active', mode === 'signup');
-      $('authNameGroup').classList.toggle('hidden', mode !== 'signup');
-      $('btnAuthSubmit').textContent = mode === 'signin' ? 'Sign In' : 'Create Account & Continue';
     };
 
     const enterApp = (user) => {
@@ -2287,8 +2276,6 @@
       showAuthError('');
     };
 
-    $('tabSignIn').onclick = () => setAuthMode('signin');
-    $('tabSignUp').onclick = () => setAuthMode('signup');
     $('btnAuthDownload').onclick = () => $('downloadModal').classList.remove('hidden');
 
     $('btnLogout').onclick = () => {
@@ -2303,7 +2290,6 @@
       showAuthError('');
       const email = $('authEmailInput').value.trim().toLowerCase();
       const pwd = $('authPasswordInput').value;
-      const nameInput = $('authNameInput').value.trim();
 
       if (email.length < 3) return showAuthError('Please enter a valid email or phone number.');
       if (pwd.length < 4) return showAuthError('Password must be at least 4 characters.');
@@ -2319,30 +2305,17 @@
         saveAccounts(accounts);
       }
 
-      if (authMode === 'signup') {
-        if (accounts[email]) {
-          return showAuthError('Account already exists. Switch to Sign In.');
-        }
-        const displayName = nameInput || email.split('@')[0];
-        const user = { name: displayName, email, pwdHash };
-        accounts[email] = user;
-        saveAccounts(accounts);
-        localStorage.setItem('desklink_auth_user', JSON.stringify({ name: user.name, email: user.email }));
-        enterApp(user);
-        toast(`Welcome, ${user.name}!`, 'success', 2200);
-      } else {
-        const existing = accounts[email];
-        if (!existing) {
-          return showAuthError('No account found for this email/phone. Tap "Create Account" first.');
-        }
-        if (existing.pwdHash !== pwdHash) {
-          return showAuthError('Incorrect password. Please try again.');
-        }
-        const sessionUser = { name: existing.name, email: existing.email };
-        localStorage.setItem('desklink_auth_user', JSON.stringify(sessionUser));
-        enterApp(sessionUser);
-        toast(`Welcome back, ${existing.name}!`, 'success', 2200);
+      const existing = accounts[email];
+      if (!existing) {
+        return showAuthError('Invalid email or password.');
       }
+      if (existing.pwdHash !== pwdHash) {
+        return showAuthError('Invalid email or password.');
+      }
+      const sessionUser = { name: existing.name, email: existing.email };
+      localStorage.setItem('desklink_auth_user', JSON.stringify(sessionUser));
+      enterApp(sessionUser);
+      toast(`Welcome, ${existing.name}!`, 'success', 2200);
     };
 
     const current = getCurrentUser();

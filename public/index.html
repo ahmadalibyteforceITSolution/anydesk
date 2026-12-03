@@ -17,7 +17,7 @@
 </head>
 <body>
   <div id="app">
-    <!-- LOGIN / SIGN UP GATE -->
+    <!-- LOGIN GATE -->
     <section class="auth-gate" id="authGate">
       <div class="auth-card">
         <div class="auth-logo">
@@ -26,23 +26,14 @@
           <p class="hint">Sign in to access Remote Mobile &amp; Desktop Control</p>
         </div>
 
-        <div class="auth-tabs" role="tablist">
-          <button type="button" class="auth-tab active" id="tabSignIn">Sign In</button>
-          <button type="button" class="auth-tab" id="tabSignUp">Create Account</button>
-        </div>
-
         <form id="authForm" class="auth-form" autocomplete="on">
-          <div id="authNameGroup" class="hidden">
-            <label class="field-label">Your Name</label>
-            <input type="text" id="authNameInput" class="text-input" placeholder="e.g. Ahmad Ali" maxlength="40" />
-          </div>
           <div>
             <label class="field-label">Email or Phone</label>
-            <input type="text" id="authEmailInput" class="text-input" placeholder="you@example.com or 0300..." required />
+            <input type="text" id="authEmailInput" class="text-input" placeholder="admin@desklink.app" required />
           </div>
           <div>
             <label class="field-label">Password</label>
-            <input type="password" id="authPasswordInput" class="text-input" placeholder="Minimum 4 characters" minlength="4" required />
+            <input type="password" id="authPasswordInput" class="text-input" placeholder="Enter password" minlength="4" required />
           </div>
           <div class="auth-error hidden" id="authError"></div>
           <button type="submit" class="btn btn-primary" id="btnAuthSubmit">Sign In</button>
