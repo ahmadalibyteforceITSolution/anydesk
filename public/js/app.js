@@ -243,6 +243,7 @@
     },
 
     async start() {
+      this.stop();
       this.stopped = false;
       setServerStatus(false, 'Connecting...');
 
@@ -270,6 +271,16 @@
         await this.connectMqtt('wss://broker.hivemq.com:8884/mqtt', 3500);
       }
       this.connectNtfySse();
+    },
+
+    stop() {
+      this.stopped = true;
+      this.mqttConnected = false;
+      this.sseConnected = false;
+      if (this.ws) { try { this.ws.close(); } catch {} this.ws = null; }
+      if (this.mqttClient) { try { this.mqttClient.end(true); } catch {} this.mqttClient = null; }
+      if (this.sse) { try { this.sse.close(); } catch {} this.sse = null; }
+      setServerStatus(false, 'Signed out');
     },
 
     connectLocalWs() {
@@ -2196,7 +2207,141 @@
     if (autoConnect.length >= 9 && autoConnect.length <= 10) {
       $('remoteIdInput').value = formatId(autoConnect);
       state.pendingAutoConnectId = autoConnect;
-      toast(`Auto-connecting to ${formatId(autoConnect)}...`, 'info', 3000);
+    }
+
+    // Close active session cleanly if user closes tab / swipes app away
+    window.addEventListener('pagehide', () => {
+      if (state.inSession) cleanupSession(true);
+    });
+
+    // Android Back button closes open drawer/modals/session cleanly before exiting
+    window.onAndroidBackPressed = () => {
+      if (!$('chatDrawer').classList.contains('hidden')) {
+        $('chatDrawer').classList.add('hidden');
+        return true;
+      }
+      for (const id of ['downloadModal', 'qrModal', 'settingsModal', 'textModal', 'incomingModal', 'pendingModal']) {
+        const el = $(id);
+        if (el && !el.classList.contains('hidden')) {
+          el.classList.add('hidden');
+          return true;
+        }
+      }
+      if (state.inSession) {
+        cleanupSession(true);
+        return true;
+      }
+      return false;
+    };
+  }
+
+  // ===== Authentication Gate (Sign In / Create Account / Logout) =====
+  function setupAuth() {
+    let authMode = 'signin'; // 'signin' | 'signup'
+
+    const getAccounts = () => {
+      try { return JSON.parse(localStorage.getItem('desklink_accounts') || '{}'); } catch { return {}; }
+    };
+    const saveAccounts = (acc) => localStorage.setItem('desklink_accounts', JSON.stringify(acc));
+    const getCurrentUser = () => {
+      try { return JSON.parse(localStorage.getItem('desklink_auth_user') || 'null'); } catch { return null; }
+    };
+
+    const showAuthError = (msg) => {
+      const box = $('authError');
+      if (!msg) { box.classList.add('hidden'); box.textContent = ''; return; }
+      box.textContent = msg;
+      box.classList.remove('hidden');
+    };
+
+    const setAuthMode = (mode) => {
+      authMode = mode;
+      showAuthError('');
+      $('tabSignIn').classList.toggle('active', mode === 'signin');
+      $('tabSignUp').classList.toggle('active', mode === 'signup');
+      $('authNameGroup').classList.toggle('hidden', mode !== 'signup');
+      $('btnAuthSubmit').textContent = mode === 'signin' ? 'Sign In' : 'Create Account & Continue';
+    };
+
+    const enterApp = (user) => {
+      $('authGate').classList.add('hidden');
+      $('mainTopbar').classList.remove('hidden');
+      $('homeView').classList.remove('hidden');
+      if (user?.name) {
+        state.deviceName = `${user.name} (${deviceInfo.name})`.slice(0, 40);
+        localStorage.setItem('desklink_name', state.deviceName);
+        $('myDeviceNameChip').textContent = state.deviceName;
+      }
+      if (state.pendingAutoConnectId) {
+        toast(`Logged in! Auto-connecting to ${formatId(state.pendingAutoConnectId)}...`, 'info', 3000);
+      }
+      SignalingClient.start();
+    };
+
+    const showLogin = () => {
+      SignalingClient.stop();
+      $('sessionView').classList.add('hidden');
+      $('mainTopbar').classList.add('hidden');
+      $('homeView').classList.add('hidden');
+      $('authGate').classList.remove('hidden');
+      showAuthError('');
+    };
+
+    $('tabSignIn').onclick = () => setAuthMode('signin');
+    $('tabSignUp').onclick = () => setAuthMode('signup');
+    $('btnAuthDownload').onclick = () => $('downloadModal').classList.remove('hidden');
+
+    $('btnLogout').onclick = () => {
+      if (state.inSession) cleanupSession(true);
+      localStorage.removeItem('desklink_auth_user');
+      showLogin();
+      toast('Signed out successfully', 'info', 2000);
+    };
+
+    $('authForm').onsubmit = async (e) => {
+      e.preventDefault();
+      showAuthError('');
+      const email = $('authEmailInput').value.trim().toLowerCase();
+      const pwd = $('authPasswordInput').value;
+      const nameInput = $('authNameInput').value.trim();
+
+      if (email.length < 3) return showAuthError('Please enter a valid email or phone number.');
+      if (pwd.length < 4) return showAuthError('Password must be at least 4 characters.');
+
+      const pwdHash = await sha256(pwd);
+      const accounts = getAccounts();
+
+      if (authMode === 'signup') {
+        if (accounts[email]) {
+          return showAuthError('Account already exists. Switch to Sign In.');
+        }
+        const displayName = nameInput || email.split('@')[0];
+        const user = { name: displayName, email, pwdHash };
+        accounts[email] = user;
+        saveAccounts(accounts);
+        localStorage.setItem('desklink_auth_user', JSON.stringify({ name: user.name, email: user.email }));
+        enterApp(user);
+        toast(`Welcome, ${user.name}!`, 'success', 2200);
+      } else {
+        const existing = accounts[email];
+        if (!existing) {
+          return showAuthError('No account found for this email/phone. Tap "Create Account" first.');
+        }
+        if (existing.pwdHash !== pwdHash) {
+          return showAuthError('Incorrect password. Please try again.');
+        }
+        const sessionUser = { name: existing.name, email: existing.email };
+        localStorage.setItem('desklink_auth_user', JSON.stringify(sessionUser));
+        enterApp(sessionUser);
+        toast(`Welcome back, ${existing.name}!`, 'success', 2200);
+      }
+    };
+
+    const current = getCurrentUser();
+    if (current && current.email) {
+      enterApp(current);
+    } else {
+      showLogin();
     }
   }
 
@@ -2204,5 +2349,5 @@
   SignalingClient.onMessage(handleSignalingMessage);
   bindEvents();
   renderRecents();
-  SignalingClient.start();
+  setupAuth();
 })();
