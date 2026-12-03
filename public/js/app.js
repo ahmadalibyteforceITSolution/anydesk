@@ -90,7 +90,7 @@
     autoAccept: localStorage.getItem('desklink_auto_accept') !== '0',
     unattendedEnabled: localStorage.getItem('desklink_unattended') === '1',
     unattendedHash: localStorage.getItem('desklink_unattended_hash') || null,
-    shareMode: localStorage.getItem('desklink_share_mode') || ((isAndroidApp || navigator.mediaDevices?.getDisplayMedia) ? 'screen' : 'camera-rear'),
+    shareMode: isAndroidApp ? 'screen' : (localStorage.getItem('desklink_share_mode') || (navigator.mediaDevices?.getDisplayMedia ? 'screen' : 'camera-rear')),
     recents: JSON.parse(localStorage.getItem('desklink_recents') || '[]'),
     pendingAutoConnectId: null,
 
@@ -568,7 +568,7 @@
 
   // ===== PWA Install & Service Worker =====
   if ('serviceWorker' in navigator && !isAndroidApp) {
-    navigator.serviceWorker.register('/sw.js').then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=12').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
