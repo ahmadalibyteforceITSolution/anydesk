@@ -580,6 +580,7 @@
 
   // ===== Native Android Screen Capture & Accessibility Bridge =====
   window.onNativeScreenFrame = (dataUrl) => {
+    state.lastNativeDataUrl = dataUrl;
     const canvas = $('nativeScreenCanvas');
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -1031,6 +1032,18 @@
     } catch {}
   }
 
+  function captureHostFrameDataUrl(video, canvas, ctx, maxW, quality) {
+    if (isAndroidApp && state.currentSourceMode === 'screen' && state.lastNativeDataUrl) {
+      return state.lastNativeDataUrl;
+    }
+    if (!video.videoWidth || !video.videoHeight) return null;
+    const scale = video.videoWidth > maxW ? (maxW / video.videoWidth) : 1;
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', quality);
+  }
+
   function startDcFrameFallbackHost() {
     stopDcFrameFallbackHost();
     const video = $('remoteVideo');
@@ -1041,15 +1054,9 @@
         stopDcFrameFallbackHost();
         return;
       }
-      if (!video.videoWidth || !video.videoHeight) return;
       if (state.dc.bufferedAmount > 256 * 1024) return;
-      const maxW = 540;
-      const scale = video.videoWidth > maxW ? (maxW / video.videoWidth) : 1;
-      c.width = Math.round(video.videoWidth * scale);
-      c.height = Math.round(video.videoHeight * scale);
-      ctx.drawImage(video, 0, 0, c.width, c.height);
-      const dataUrl = c.toDataURL('image/jpeg', 0.55);
-      dcSend({ type: 'dc-frame', dataUrl });
+      const dataUrl = captureHostFrameDataUrl(video, c, ctx, 540, 0.55);
+      if (dataUrl) dcSend({ type: 'dc-frame', dataUrl });
     }, 125);
   }
 
@@ -1081,13 +1088,8 @@
         stopRelayFrameHost();
         return;
       }
-      if (!video.videoWidth || !video.videoHeight) return;
-      const maxW = 640;
-      const scale = video.videoWidth > maxW ? (maxW / video.videoWidth) : 1;
-      c.width = Math.round(video.videoWidth * scale);
-      c.height = Math.round(video.videoHeight * scale);
-      ctx.drawImage(video, 0, 0, c.width, c.height);
-      const dataUrl = c.toDataURL('image/jpeg', 0.48);
+      const dataUrl = captureHostFrameDataUrl(video, c, ctx, 640, 0.48);
+      if (!dataUrl) return;
       if (SignalingClient.mqttClient && SignalingClient.mqttConnected) {
         SignalingClient.mqttClient.publish(
           SignalingClient.mqttPrefix + sanitizeId(state.peerId),
@@ -1427,6 +1429,7 @@
     state.peerId = null;
     state.sessionId = null;
     state.peerIsNativeAndroid = false;
+    state.lastNativeDataUrl = null;
     state.pendingIce = [];
     state.rxFile = null;
   }

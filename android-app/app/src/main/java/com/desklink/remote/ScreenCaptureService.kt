@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.WindowManager
@@ -44,6 +45,7 @@ class ScreenCaptureService : Service() {
     private var imageReader: ImageReader? = null
     private var handlerThread: HandlerThread? = null
     private var handler: Handler? = null
+    private var wakeLock: PowerManager.WakeLock? = null
     private var lastFrameTs = 0L
 
     private val projectionCallback = object : MediaProjection.Callback() {
@@ -114,9 +116,15 @@ class ScreenCaptureService : Service() {
         } else {
             1f
         }
-        val capWidth = (metrics.widthPixels * scale).toInt().coerceAtLeast(240)
-        val capHeight = (metrics.heightPixels * scale).toInt().coerceAtLeast(320)
+        val capWidth = ((metrics.widthPixels * scale).toInt().coerceAtLeast(240)) and 1.inv()
+        val capHeight = ((metrics.heightPixels * scale).toInt().coerceAtLeast(320)) and 1.inv()
         val density = metrics.densityDpi
+
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DeskLink::ScreenShare").apply {
+            setReferenceCounted(false)
+            acquire(60 * 60 * 1000L)
+        }
 
         val thread = HandlerThread("DeskLinkCapture").apply { start() }
         handlerThread = thread
@@ -197,6 +205,10 @@ class ScreenCaptureService : Service() {
         try { handlerThread?.quitSafely() } catch (_: Exception) {}
         handlerThread = null
         handler = null
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Exception) {}
+        wakeLock = null
     }
 
     override fun onDestroy() {
