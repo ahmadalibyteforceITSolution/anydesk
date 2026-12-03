@@ -9,6 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="DeskLink" />
   <title>DeskLink — Mobile Remote Screen</title>
   <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
   <link rel="stylesheet" href="/css/styles.css" />
@@ -19,11 +20,7 @@
     <header class="topbar" id="mainTopbar">
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">
-          <svg viewBox="0 0 64 64" width="28" height="28">
-            <rect width="64" height="64" rx="14" fill="#EF443B"/>
-            <rect x="16" y="21" width="21" height="21" rx="3" transform="rotate(45 26.5 31.5)" fill="#fff"/>
-            <path d="M36 18 L50 32 L36 46 L32 42 L42 32 L32 22 Z" fill="#fff" opacity="0.92"/>
-          </svg>
+          <img src="/icons/icon-192.png" alt="DeskLink" width="32" height="32" class="brand-icon-img" />
         </div>
         <div>
           <div class="brand-title">DeskLink</div>
@@ -74,19 +71,19 @@
           <span class="device-chip" id="myDeviceNameChip">Mobile Device</span>
         </div>
         <div class="address-row">
-          <div class="my-id" id="myAddressId">--- --- ---</div>
+          <div class="my-id" id="myAddressId">- --- --- ---</div>
           <div class="address-actions">
             <button class="btn btn-ghost btn-sm" id="btnCopyId" title="Copy ID">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
               Copy
             </button>
             <button class="btn btn-ghost btn-sm" id="btnShareLink" title="Share 1-Tap Connect Link">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"/></svg>
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"/></svg>
               Share
             </button>
           </div>
         </div>
-        <p class="hint">Share this 9-digit ID with another phone or PC to let them view and interact with your screen.</p>
+        <p class="hint">Share this 10-digit DeskLink ID with another phone or PC running DeskLink to connect immediately.</p>
       </section>
 
       <!-- Connect to Remote Address -->
@@ -102,8 +99,8 @@
               inputmode="numeric"
               id="remoteIdInput"
               class="id-input"
-              placeholder="Enter 9-digit Remote ID"
-              maxlength="11"
+              placeholder="Enter Remote ID (e.g. 1 956 864 007)"
+              maxlength="14"
               required
             />
             <button type="submit" class="btn btn-primary btn-connect" id="btnConnect">
@@ -132,22 +129,38 @@
         </div>
         <div class="mode-grid" id="shareModeGrid">
           <button type="button" class="mode-tile active" data-mode="screen">
-            <div class="mode-icon">📱</div>
+            <div class="mode-icon">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>
+              </svg>
+            </div>
             <div class="mode-name">Screen Share</div>
             <div class="mode-desc">Share full screen or tab</div>
           </button>
           <button type="button" class="mode-tile" data-mode="camera-rear">
-            <div class="mode-icon">📷</div>
+            <div class="mode-icon">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/>
+              </svg>
+            </div>
             <div class="mode-name">Rear Camera</div>
             <div class="mode-desc">Live HD mobile camera</div>
           </button>
           <button type="button" class="mode-tile" data-mode="camera-front">
-            <div class="mode-icon">🤳</div>
+            <div class="mode-icon">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="5" y="2" width="14" height="20" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M8.5 17a4 4 0 017 0"/>
+              </svg>
+            </div>
             <div class="mode-name">Front Camera</div>
             <div class="mode-desc">Selfie / support view</div>
           </button>
           <button type="button" class="mode-tile" data-mode="board">
-            <div class="mode-icon">🖼️</div>
+            <div class="mode-icon">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>
+              </svg>
+            </div>
             <div class="mode-name">Photo / Board</div>
             <div class="mode-desc">Share photos & draw live</div>
           </button>
@@ -180,7 +193,11 @@
           </div>
         </div>
         <div class="session-top-actions">
-          <button class="hud-btn" id="btnFullscreen" title="Fullscreen">⛶</button>
+          <button class="hud-btn" id="btnFullscreen" title="Fullscreen" aria-label="Fullscreen">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3"/>
+            </svg>
+          </button>
           <button class="hud-btn danger" id="btnEndSession" title="Disconnect">End</button>
         </div>
       </div>
@@ -189,7 +206,6 @@
       <div class="stage-container" id="stageContainer">
         <video id="remoteVideo" autoplay playsinline muted></video>
         <canvas id="overlayCanvas" class="overlay-canvas"></canvas>
-        <!-- Remote Touch Pointer Indicator -->
         <div id="remotePointer" class="remote-pointer hidden"></div>
 
         <!-- Waiting / Connecting Overlay -->
@@ -198,16 +214,17 @@
           <div id="stageOverlayText">Establishing encrypted WebRTC connection...</div>
         </div>
 
-        <!-- Host Photo / Interactive Board Controls (shown when host is in Board mode) -->
+        <!-- Host Photo / Interactive Board Controls -->
         <div id="hostBoardBar" class="host-board-bar hidden">
           <label class="btn btn-sm btn-primary">
-            📷 Pick Photo / Screenshot
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+            Pick Photo / Screenshot
             <input type="file" id="boardPhotoInput" accept="image/*" hidden />
           </label>
           <button class="btn btn-sm btn-ghost" id="btnBoardClear">Clear</button>
         </div>
 
-        <!-- Host Picture-in-Picture / Local Preview Label -->
+        <!-- Host Local Preview Banner -->
         <div id="hostBanner" class="host-banner hidden">
           <span>Sharing your <strong id="hostSourceLabel">Screen</strong></span>
           <button class="btn btn-xs btn-ghost" id="btnSwitchSource">Switch Source</button>
@@ -217,25 +234,34 @@
       <!-- Bottom Floating Control Bar -->
       <div class="session-toolbar" id="sessionToolbar">
         <button class="tool-btn active" id="toolPointer" data-tool="pointer" title="Remote Pointer">
-          <span>👆</span><small>Pointer</small>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="M13 13l6 6"/></svg>
+          <small>Pointer</small>
         </button>
         <button class="tool-btn" id="toolDraw" data-tool="draw" title="Draw / Annotate">
-          <span>✏️</span><small>Draw</small>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          <small>Draw</small>
         </button>
         <button class="tool-btn" id="btnClearDraw" title="Clear Drawings">
-          <span>🧹</span><small>Clear</small>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20H7L3 16a1 1 0 010-1.41l9.59-9.59a2 2 0 012.82 0l5.59 5.59a2 2 0 010 2.82L15 19.41"/><path d="M6 12l6 6"/></svg>
+          <small>Clear</small>
         </button>
         <button class="tool-btn" id="btnSendText" title="Send Text / Clipboard">
-          <span>⌨️</span><small>Text</small>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"/></svg>
+          <small>Text</small>
         </button>
         <button class="tool-btn" id="btnToggleAudio" title="Audio">
-          <span id="audioIcon">🔇</span><small>Audio</small>
+          <span id="audioIcon" class="svg-slot">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          </span>
+          <small>Audio</small>
         </button>
         <button class="tool-btn" id="btnScreenshot" title="Save Screenshot">
-          <span>📸</span><small>Snap</small>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          <small>Snap</small>
         </button>
         <button class="tool-btn" id="btnOpenChat" title="Chat & Files">
-          <span>💬</span><small>Chat</small>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
+          <small>Chat</small>
           <span class="unread-badge hidden" id="chatUnreadBadge">0</span>
         </button>
       </div>
@@ -245,7 +271,9 @@
     <aside class="drawer hidden" id="chatDrawer">
       <div class="drawer-header">
         <strong>Chat & File Transfer</strong>
-        <button class="icon-btn" id="btnCloseChat" aria-label="Close Chat">✕</button>
+        <button class="icon-btn" id="btnCloseChat" aria-label="Close Chat">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
       </div>
       <div class="chat-messages" id="chatMessages">
         <div class="chat-system">Connected via encrypted P2P DataChannel. Send messages or files directly.</div>
@@ -256,7 +284,7 @@
       </div>
       <form class="chat-input-bar" id="chatForm">
         <label class="icon-btn" title="Send File or Photo">
-          📎
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>
           <input type="file" id="fileTransferInput" hidden />
         </label>
         <input type="text" id="chatInput" class="text-input" placeholder="Type a message..." autocomplete="off" />
@@ -267,7 +295,11 @@
     <!-- INCOMING CONNECTION REQUEST MODAL -->
     <div class="modal-backdrop hidden" id="incomingModal">
       <div class="modal-card pulse-border">
-        <div class="incoming-icon">📲</div>
+        <div class="incoming-icon">
+          <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="#EF443B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>
+          </svg>
+        </div>
         <h3>Incoming Connection</h3>
         <p class="incoming-caller"><strong id="incomingName">Remote Device</strong></p>
         <p class="incoming-id" id="incomingId">000 000 000</p>
@@ -275,10 +307,10 @@
         <div class="incoming-options">
           <label class="field-label">What to share:</label>
           <select id="incomingShareMode" class="select-input">
-            <option value="screen">📱 Screen Share</option>
-            <option value="camera-rear">📷 Rear Camera</option>
-            <option value="camera-front">🤳 Front Camera</option>
-            <option value="board">🖼️ Photo / Interactive Board</option>
+            <option value="screen">Screen Share</option>
+            <option value="camera-rear">Rear Camera</option>
+            <option value="camera-front">Front Camera</option>
+            <option value="board">Photo / Interactive Board</option>
           </select>
           <label class="checkbox-row">
             <input type="checkbox" id="permControl" checked />
@@ -314,9 +346,11 @@
       <div class="modal-card">
         <div class="modal-head">
           <h3>Open on Another Mobile</h3>
-          <button class="icon-btn" id="btnCloseQr">✕</button>
+          <button class="icon-btn" id="btnCloseQr" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
         </div>
-        <p class="hint">Scan this QR code with your phone camera (on the same Wi-Fi) to open and install DeskLink instantly.</p>
+        <p class="hint">Scan this QR code with your phone camera to open and install DeskLink instantly.</p>
         <div class="qr-box">
           <img id="qrImage" alt="Mobile QR Code" />
         </div>
@@ -325,7 +359,7 @@
           <button class="btn btn-sm btn-primary" id="btnCopyMobileUrl">Copy</button>
         </div>
         <div class="info-note">
-          <strong>Tip for Local Wi-Fi HTTPS:</strong> On first open, your phone browser may show a self-signed certificate warning — tap <em>Advanced → Proceed</em> once so Screen/Camera & Install work smoothly.
+          <strong>Tip for Local Wi-Fi HTTPS:</strong> On first open over local Wi-Fi, your phone browser may show a self-signed certificate warning — tap <em>Advanced → Proceed</em> once. When deployed on Vercel, HTTPS works automatically with zero warnings.
         </div>
       </div>
     </div>
@@ -335,7 +369,9 @@
       <div class="modal-card">
         <div class="modal-head">
           <h3>Settings</h3>
-          <button class="icon-btn" id="btnCloseSettings">✕</button>
+          <button class="icon-btn" id="btnCloseSettings" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
         </div>
         <div class="form-stack">
           <div>
@@ -370,7 +406,9 @@
       <div class="modal-card">
         <div class="modal-head">
           <h3>Send Text / Clipboard</h3>
-          <button class="icon-btn" id="btnCloseTextModal">✕</button>
+          <button class="icon-btn" id="btnCloseTextModal" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
         </div>
         <textarea id="remoteTextInput" class="text-input" rows="3" placeholder="Type text, link, or OTP to send to the remote device..."></textarea>
         <div class="modal-actions">

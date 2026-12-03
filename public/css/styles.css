@@ -56,6 +56,21 @@ html, body {
   gap: 10px;
 }
 
+.brand-icon-img {
+  display: block;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  object-fit: cover;
+  box-shadow: 0 2px 10px rgba(239, 68, 59, 0.35);
+}
+
+.svg-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .brand-title {
   font-size: 17px;
   font-weight: 700;
@@ -302,7 +317,21 @@ html, body {
   border-color: var(--primary);
   background: rgba(239, 68, 59, 0.14);
 }
-.mode-icon { font-size: 20px; margin-bottom: 2px; }
+.mode-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #ff6b63;
+  margin-bottom: 4px;
+}
+.mode-tile.active .mode-icon {
+  background: var(--primary);
+  color: #fff;
+}
 .mode-name { font-size: 13.5px; font-weight: 700; }
 .mode-desc { font-size: 11.5px; color: var(--muted); }
 

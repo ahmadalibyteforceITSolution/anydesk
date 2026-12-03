@@ -4,14 +4,31 @@
   // ===== Utilities =====
   const $ = (id) => document.getElementById(id);
   const PEER_PREFIX = 'desklink-v1-';
-  const sanitizeId = (v) => String(v || '').replace(/\D/g, '').slice(0, 9);
+  const sanitizeId = (v) => String(v || '').replace(/\D/g, '').slice(0, 10);
   const formatId = (id) => {
     const clean = sanitizeId(id);
-    return clean.replace(/(\d{3})(\d{3})(\d{0,3})/, (_, a, b, c) =>
-      [a, b, c].filter(Boolean).join(' ')
-    );
+    if (clean.length === 10) {
+      return `${clean.slice(0, 1)} ${clean.slice(1, 4)} ${clean.slice(4, 7)} ${clean.slice(7, 10)}`;
+    }
+    if (clean.length > 6) {
+      return `${clean.slice(0, 3)} ${clean.slice(3, 6)} ${clean.slice(6)}`;
+    }
+    if (clean.length > 3) {
+      return `${clean.slice(0, 3)} ${clean.slice(3)}`;
+    }
+    return clean;
   };
-  const generate9DigitId = () => String(Math.floor(100000000 + Math.random() * 900000000));
+  const generate10DigitId = () => '1' + String(Math.floor(100000000 + Math.random() * 900000000));
+
+  const SVG = {
+    phone: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>',
+    desktop: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
+    audioOn: '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M19.07 4.93a10 10 0 010 14.14M15.54 8.46a5 5 0 010 7.07"/></svg>',
+    audioOff: '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>',
+    clip: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>',
+    download: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+    close: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>'
+  };
 
   async function sha256(text) {
     if (!text) return null;
@@ -55,8 +72,8 @@
   // ===== Persistent State =====
   const deviceInfo = detectDevice();
   let savedId = sanitizeId(localStorage.getItem('desklink_id'));
-  if (savedId.length !== 9) {
-    savedId = generate9DigitId();
+  if (savedId.length < 9 || savedId.length > 10) {
+    savedId = generate10DigitId();
     localStorage.setItem('desklink_id', savedId);
   }
 
@@ -182,8 +199,8 @@
 
     peer.on('error', (err) => {
       if (err.type === 'unavailable-id') {
-        // ID already open in another tab — allocate a fresh 9-digit ID
-        state.myId = generate9DigitId();
+        // ID already open in another tab — allocate a fresh 10-digit ID
+        state.myId = generate10DigitId();
         localStorage.setItem('desklink_id', state.myId);
         initPeer();
         return;
@@ -282,7 +299,7 @@
       row.className = 'recent-item';
       row.innerHTML = `
         <div class="recent-meta">
-          <div class="recent-avatar">${isDesk ? '💻' : '📱'}</div>
+          <div class="recent-avatar">${isDesk ? SVG.desktop : SVG.phone}</div>
           <div>
             <div class="recent-name"></div>
             <div class="recent-id">${formatId(item.id)}</div>
@@ -290,7 +307,7 @@
         </div>
         <div class="recent-actions">
           <button class="btn btn-primary btn-xs btn-quick-connect">Connect</button>
-          <button class="icon-btn btn-remove-recent" title="Remove" style="height:28px;min-width:28px;padding:0">✕</button>
+          <button class="icon-btn btn-remove-recent" title="Remove" style="height:28px;min-width:28px;padding:0">${SVG.close}</button>
         </div>
       `;
       row.querySelector('.recent-name').textContent = item.name;
@@ -306,8 +323,8 @@
   // ===== Connection Initiation (Viewer -> Host) =====
   async function initiateConnection(targetIdRaw) {
     const targetId = sanitizeId(targetIdRaw);
-    if (targetId.length !== 9) {
-      toast('Please enter a valid 9-digit DeskLink ID.', 'error');
+    if (targetId.length < 9 || targetId.length > 10) {
+      toast('Please enter a valid 9 or 10-digit DeskLink ID.', 'error');
       return;
     }
     if (targetId === state.myId) {
@@ -828,7 +845,7 @@
         if (navigator.clipboard?.writeText) {
           navigator.clipboard.writeText(msg.text).catch(() => {});
         }
-        addChatBubble(`📋 Clipboard received:\n${msg.text}`, 'them');
+        addChatBubble(`Clipboard received:\n${msg.text}`, 'them');
         toast('Text received (copied to clipboard & Chat)!', 'success', 3500);
         break;
       case 'file-meta':
@@ -915,7 +932,7 @@
     const kb = size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB`;
     const el = document.createElement('div');
     el.className = `chat-bubble ${who}`;
-    el.innerHTML = `<div>📎 <strong></strong> (${kb})</div><a class="chat-file-link" download>⬇ Download File</a>`;
+    el.innerHTML = `<div style="display:flex;align-items:center;gap:6px">${SVG.clip} <strong></strong> (${kb})</div><a class="chat-file-link" download>${SVG.download} Download File</a>`;
     el.querySelector('strong').textContent = name;
     const a = el.querySelector('a');
     a.href = url;
@@ -1071,7 +1088,7 @@
     $('btnToggleAudio').onclick = () => {
       state.audioEnabled = !state.audioEnabled;
       $('remoteVideo').muted = !state.audioEnabled;
-      $('audioIcon').textContent = state.audioEnabled ? '🔊' : '🔇';
+      $('audioIcon').innerHTML = state.audioEnabled ? SVG.audioOn : SVG.audioOff;
     };
 
     $('btnFullscreen').onclick = () => {
@@ -1150,7 +1167,7 @@
       const text = $('remoteTextInput').value.trim();
       if (!text) return;
       dcSend({ type: 'clipboard-text', text });
-      addChatBubble(`📋 Sent text:\n${text}`, 'me');
+      addChatBubble(`Sent text:\n${text}`, 'me');
       $('textModal').classList.add('hidden');
       toast('Text sent to remote device!', 'success', 2000);
     };
@@ -1221,7 +1238,7 @@
 
     const params = new URLSearchParams(location.search);
     const autoConnect = sanitizeId(params.get('connect'));
-    if (autoConnect.length === 9) {
+    if (autoConnect.length >= 9 && autoConnect.length <= 10) {
       $('remoteIdInput').value = formatId(autoConnect);
       toast(`Ready to connect to ${formatId(autoConnect)} — tap Connect!`, 'info', 4000);
     }
