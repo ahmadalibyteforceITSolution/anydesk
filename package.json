@@ -1,0 +1,16 @@
+{
+  "name": "desklink-anydesk-web",
+  "version": "1.0.0",
+  "description": "AnyDesk-style mobile-first remote screen sharing, live pointer, chat, and P2P file transfer PWA",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "qrcode": "^1.5.4",
+    "selfsigned": "^2.4.1",
+    "ws": "^8.18.1"
+  }
+}

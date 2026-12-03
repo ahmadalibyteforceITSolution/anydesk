@@ -1,0 +1,31 @@
+{
+  "name": "DeskLink — Mobile Remote Screen",
+  "short_name": "DeskLink",
+  "description": "Fast AnyDesk-style mobile-to-mobile remote screen sharing, live touch pointer, chat, and file transfer.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0F1117",
+  "theme_color": "#EF443B",
+  "categories": ["utilities", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
