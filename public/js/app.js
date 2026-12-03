@@ -602,9 +602,14 @@
   // ===== Native Android Screen Capture & Accessibility Bridge =====
   window.onNativeScreenFrame = (dataUrl) => {
     state.lastNativeDataUrl = dataUrl;
-    if (state.inSession && state.role === 'host' && state.relayStreamingActive) {
+    if (state.inSession && state.role === 'host' && state.currentSourceMode === 'screen') {
       const now = Date.now();
-      if (now - state.lastRelaySentAt >= 200) {
+      if (state.dc && state.dc.readyState === 'open') {
+        if (now - state.lastRelaySentAt >= 105 && state.dc.bufferedAmount < 256 * 1024) {
+          state.lastRelaySentAt = now;
+          dcSend({ type: 'dc-frame', dataUrl });
+        }
+      } else if (state.relayStreamingActive && now - state.lastRelaySentAt >= 200) {
         state.lastRelaySentAt = now;
         publishRelayFrame(dataUrl);
       }
@@ -1496,6 +1501,7 @@
     state.sessionId = null;
     state.peerIsNativeAndroid = false;
     state.lastNativeDataUrl = null;
+    state.warnedControlDisabled = false;
     state.pendingIce = [];
     state.rxFile = null;
   }
@@ -1690,7 +1696,7 @@
       case 'dc-frame':
         if (state.role === 'viewer' && msg.dataUrl) {
           const video = $('remoteVideo');
-          if (!video.videoWidth) {
+          if (state.peerIsNativeAndroid || !video.videoWidth) {
             const img = $('remoteFallbackImg');
             img.src = msg.dataUrl;
             img.classList.remove('hidden');
@@ -1699,6 +1705,12 @@
           } else {
             dcSend({ type: 'need-dc-frames', active: false });
           }
+        }
+        break;
+      case 'control-disabled':
+        if (state.role === 'viewer' && !state.warnedControlDisabled) {
+          state.warnedControlDisabled = true;
+          toast('On the remote phone, tap "Enable" on Remote Touch Control so taps & swipes work inside all apps.', 'info', 5500);
         }
         break;
       case 'pointer-move':
@@ -1710,17 +1722,29 @@
         break;
       case 'remote-tap':
         if (state.role === 'host' && state.permissions.control && isAndroidApp) {
-          window.AndroidBridge?.tap(msg.x, msg.y);
+          if (window.AndroidBridge?.isAccessibilityEnabled?.()) {
+            window.AndroidBridge.tap(msg.x, msg.y);
+          } else {
+            dcSend({ type: 'control-disabled' });
+          }
         }
         break;
       case 'remote-swipe':
         if (state.role === 'host' && state.permissions.control && isAndroidApp) {
-          window.AndroidBridge?.swipe(msg.x1, msg.y1, msg.x2, msg.y2, msg.durationMs || 250);
+          if (window.AndroidBridge?.isAccessibilityEnabled?.()) {
+            window.AndroidBridge.swipe(msg.x1, msg.y1, msg.x2, msg.y2, msg.durationMs || 250);
+          } else {
+            dcSend({ type: 'control-disabled' });
+          }
         }
         break;
       case 'remote-action':
         if (state.role === 'host' && state.permissions.control && isAndroidApp) {
-          window.AndroidBridge?.performAction(msg.action);
+          if (window.AndroidBridge?.isAccessibilityEnabled?.()) {
+            window.AndroidBridge.performAction(msg.action);
+          } else {
+            dcSend({ type: 'control-disabled' });
+          }
         }
         break;
       case 'draw-seg':
@@ -1867,6 +1891,12 @@
       $('btnEnableRemoteControl').onclick = () => {
         try { window.AndroidBridge.openAccessibilitySettings(); } catch {}
       };
+      const btnAppInfo = $('btnOpenAppInfo');
+      if (btnAppInfo) {
+        btnAppInfo.onclick = () => {
+          try { window.AndroidBridge.openAppInfoSettings(); } catch {}
+        };
+      }
     }
 
     const canScreen = isAndroidApp || Boolean(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
@@ -2024,6 +2054,10 @@
     $('btnRemoteBack').onclick = () => dcSend({ type: 'remote-action', action: 'back' });
     $('btnRemoteHome').onclick = () => dcSend({ type: 'remote-action', action: 'home' });
     $('btnRemoteRecents').onclick = () => dcSend({ type: 'remote-action', action: 'recents' });
+    const btnQuick = $('btnRemoteQuickSettings');
+    if (btnQuick) {
+      btnQuick.onclick = () => dcSend({ type: 'remote-action', action: 'quick_settings' });
+    }
 
     // Session toolbar controls
     $('toolPointer').onclick = () => {

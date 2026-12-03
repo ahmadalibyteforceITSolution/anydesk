@@ -103,9 +103,12 @@
       <div class="install-banner android-control-banner hidden" id="androidControlBanner">
         <div class="install-banner-text">
           <strong>Enable Remote Touch Control</strong>
-          <span>Allow DeskLink Accessibility Service so remote devices can tap & swipe your screen</span>
+          <span>Tap Enable &rarr; turn ON DeskLink. (If grayed out on Android 13+: tap App Info &rarr; &vellip; &rarr; Allow restricted settings)</span>
         </div>
-        <button class="btn btn-primary btn-sm" id="btnEnableRemoteControl">Enable</button>
+        <div style="display:flex;gap:6px;flex-shrink:0">
+          <button class="btn btn-ghost btn-sm" id="btnOpenAppInfo">App Info</button>
+          <button class="btn btn-primary btn-sm" id="btnEnableRemoteControl">Enable</button>
+        </div>
       </div>
 
       <!-- Your Address Card -->
@@ -232,6 +235,10 @@
           <button class="nav-pill-btn" id="btnRemoteRecents" title="Android Recent Apps">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
             <span>Recents</span>
+          </button>
+          <button class="nav-pill-btn" id="btnRemoteQuickSettings" title="Open Quick Settings / Mobile Data">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6"/></svg>
+            <span>Panel</span>
           </button>
         </div>
       </div>
