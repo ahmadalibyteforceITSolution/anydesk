@@ -96,6 +96,12 @@ class MainActivity : AppCompatActivity() {
             databaseEnabled = true
         }
 
+        webView.setDownloadListener { url, _, _, _, _ ->
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (_: Exception) {}
+        }
+
         webView.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
 
         webView.webViewClient = object : WebViewClient() {

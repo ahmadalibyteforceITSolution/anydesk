@@ -568,7 +568,7 @@
 
   // ===== PWA Install & Service Worker =====
   if ('serviceWorker' in navigator && !isAndroidApp) {
-    navigator.serviceWorker.register('/sw.js?v=13').then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=14').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

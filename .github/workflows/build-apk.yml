@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'public/DeskLink-Android.apk'
   workflow_dispatch:
 
 permissions:
@@ -51,7 +53,7 @@ jobs:
       - name: Bundle web assets into Android app
         run: |
           mkdir -p android-app/app/src/main/assets
-          cp -r public/* android-app/app/src/main/assets/
+          find public -mindepth 1 -maxdepth 1 ! -name '*.apk' -exec cp -r {} android-app/app/src/main/assets/ \;
 
       - name: Build Signed Release APK
         working-directory: android-app
@@ -78,7 +80,7 @@ jobs:
       - name: Publish GitHub Release APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.13
-          name: DeskLink Android App v1.0.13
+          tag_name: v1.0.14
+          name: DeskLink Android App v1.0.14
           make_latest: true
           files: DeskLink-Android.apk

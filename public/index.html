@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
-  <link rel="stylesheet" href="/css/styles.css?v=13" />
+  <link rel="stylesheet" href="/css/styles.css?v=14" />
 </head>
 <body>
   <div id="app">
@@ -229,7 +229,7 @@
         <!-- Remote Browser Host Notice (shown to Viewer when target phone is in Chrome instead of APK) -->
         <div id="viewerBrowserNotice" class="host-banner hidden" style="max-width:94vw;gap:8px;flex-wrap:wrap;justify-content:center">
           <span>Target phone is in <strong>Browser</strong> (open <strong>DeskLink APK</strong> on it for all apps)</span>
-          <a class="btn btn-xs btn-primary" id="btnViewerGetApk" href="https://github.com/ahmadalibyteforceITSolution/anydesk/releases/latest/download/DeskLink-Android.apk" download="DeskLink-Android.apk" style="text-decoration:none">Get APK</a>
+          <a class="btn btn-xs btn-primary" id="btnViewerGetApk" href="/DeskLink-Android.apk" download="DeskLink-Android.apk" style="text-decoration:none">Get APK</a>
           <button class="btn btn-xs btn-ghost" id="btnCloseViewerNotice" type="button">Dismiss</button>
         </div>
 
@@ -460,11 +460,12 @@
             <span class="download-badge recommended">Required for All Apps</span>
           </div>
           <p class="hint"><strong>Required on the phone being controlled</strong> to view the Home screen, open WhatsApp/Settings/all apps, and tap remotely.</p>
-          <a id="btnDownloadApk" class="btn btn-primary" href="https://github.com/ahmadalibyteforceITSolution/anydesk/releases/latest/download/DeskLink-Android.apk" download="DeskLink-Android.apk">
+          <a id="btnDownloadApk" class="btn btn-primary" href="/DeskLink-Android.apk" download="DeskLink-Android.apk">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            Download Android APK
+            Download Android APK (Direct)
           </a>
-          <p class="hint" style="font-size:11px">On Samsung/Infinix: Allow <em>Install unknown apps</em> for your browser/Files, and if Auto Blocker or Play Protect asks, tap <em>Install anyway</em> (or turn off Samsung Auto Blocker).</p>
+          <a class="text-link" style="text-align:center;font-size:12px" href="https://github.com/ahmadalibyteforceITSolution/anydesk/releases/latest/download/DeskLink-Android.apk" target="_blank" rel="noopener">Mirror Download (GitHub Releases)</a>
+          <p class="hint" style="font-size:11px">On Samsung/Infinix: Disable <em>Auto Blocker</em> (Settings &rarr; Security &amp; privacy), allow <em>Install unknown apps</em>, and if Play Protect asks tap <em>More details &rarr; Install anyway</em>.</p>
         </div>
 
         <div class="download-option">
@@ -519,6 +520,6 @@
   <canvas id="nativeScreenCanvas" width="540" height="960" class="hidden"></canvas>
 
   <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
-  <script src="/js/app.js?v=13"></script>
+  <script src="/js/app.js?v=14"></script>
 </body>
 </html>

@@ -11,8 +11,8 @@ android {
         applicationId = "com.desklink.remote"
         minSdk = 24
         targetSdk = 34
-        versionCode = 13
-        versionName = "1.0.13"
+        versionCode = 14
+        versionName = "1.0.14"
     }
 
     signingConfigs {
@@ -25,6 +25,8 @@ android {
                 keyPassword = System.getenv("KEYSTORE_PASS") ?: "desklink2026"
                 enableV1Signing = true
                 enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = true
             }
         }
     }
