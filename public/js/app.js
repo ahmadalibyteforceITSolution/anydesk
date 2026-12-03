@@ -87,10 +87,12 @@
     deviceName: localStorage.getItem('desklink_name') || deviceInfo.name,
     deviceType: (deviceInfo.isMobile || isAndroidApp) ? 'mobile' : 'desktop',
     quality: localStorage.getItem('desklink_quality') || 'auto',
+    autoAccept: localStorage.getItem('desklink_auto_accept') !== '0',
     unattendedEnabled: localStorage.getItem('desklink_unattended') === '1',
     unattendedHash: localStorage.getItem('desklink_unattended_hash') || null,
     shareMode: localStorage.getItem('desklink_share_mode') || ((isAndroidApp || navigator.mediaDevices?.getDisplayMedia) ? 'screen' : 'camera-rear'),
     recents: JSON.parse(localStorage.getItem('desklink_recents') || '[]'),
+    pendingAutoConnectId: null,
 
     signalingReady: false,
 
@@ -161,6 +163,11 @@
     const dot = $('serverStatus').querySelector('.dot');
     dot.className = 'dot ' + (online ? 'online' : 'offline');
     $('serverStatusText').textContent = text;
+    if (online && state.pendingAutoConnectId && !state.inSession && !state.pendingOutgoing) {
+      const idToCall = state.pendingAutoConnectId;
+      state.pendingAutoConnectId = null;
+      initiateConnection(idToCall);
+    }
   }
 
   // ===== Dual-Channel Zero-Error Signaling Client =====
@@ -754,11 +761,30 @@
           return;
         }
 
+        const canNativeOrDisplay = isAndroidApp || Boolean(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+        const autoMode = canNativeOrDisplay ? state.shareMode : (state.shareMode === 'screen' ? 'camera-rear' : state.shareMode);
+
+        // Auto-Accept incoming connections when Auto mode is enabled (unless password lock is enabled)
+        if (state.autoAccept && !state.unattendedEnabled) {
+          const permissions = { control: true, audio: true, fileTransfer: true, chat: true };
+          await SignalingClient.sendTo(msg.fromId, {
+            type: 'connect-accepted',
+            sessionId: msg.sessionId,
+            targetName: state.deviceName,
+            targetDeviceType: state.deviceType,
+            isNativeAndroid: isAndroidApp,
+            permissions
+          });
+          saveRecent(msg.fromId, msg.fromName, msg.fromDeviceType);
+          toast(`Auto-connected with ${msg.fromName || 'Remote Device'}`, 'success', 2500);
+          await startHostSession(msg.fromId, msg.fromName, msg.sessionId, autoMode, permissions);
+          return;
+        }
+
         state.pendingIncoming = msg;
         $('incomingName').textContent = msg.fromName || 'Remote Device';
         $('incomingId').textContent = formatId(msg.fromId);
-        const canNativeOrDisplay = isAndroidApp || Boolean(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
-        $('incomingShareMode').value = canNativeOrDisplay ? state.shareMode : (state.shareMode === 'screen' ? 'camera-rear' : state.shareMode);
+        $('incomingShareMode').value = autoMode;
         $('incomingModal').classList.remove('hidden');
         if (navigator.vibrate) navigator.vibrate([180, 100, 180]);
         break;
@@ -1151,7 +1177,7 @@
           active: true
         });
       }
-    }, 4000);
+    }, 3500);
   }
 
   // ===== Native WebRTC PeerConnection & DataChannel =====
@@ -1893,6 +1919,21 @@
       }
     };
 
+    const btnAuto = $('btnToggleAutoAccept');
+    if (btnAuto) {
+      const renderAutoBtn = () => {
+        btnAuto.textContent = state.autoAccept ? 'Auto: ON' : 'Auto: OFF';
+        btnAuto.classList.toggle('active-pill', state.autoAccept);
+      };
+      renderAutoBtn();
+      btnAuto.onclick = () => {
+        state.autoAccept = !state.autoAccept;
+        localStorage.setItem('desklink_auto_accept', state.autoAccept ? '1' : '0');
+        renderAutoBtn();
+        toast(state.autoAccept ? 'Auto-Accept enabled (1-tap connect)' : 'Manual Accept prompt enabled', 'info', 2200);
+      };
+    }
+
     $('remoteIdInput').addEventListener('input', (e) => {
       e.target.value = formatId(e.target.value);
     });
@@ -2154,7 +2195,8 @@
     const autoConnect = sanitizeId(params.get('connect'));
     if (autoConnect.length >= 9 && autoConnect.length <= 10) {
       $('remoteIdInput').value = formatId(autoConnect);
-      toast(`Ready to connect to ${formatId(autoConnect)} — tap Connect!`, 'info', 4000);
+      state.pendingAutoConnectId = autoConnect;
+      toast(`Auto-connecting to ${formatId(autoConnect)}...`, 'info', 3000);
     }
   }
 
