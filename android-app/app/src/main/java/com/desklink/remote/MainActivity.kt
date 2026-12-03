@@ -25,6 +25,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
 
@@ -52,6 +54,17 @@ class MainActivity : AppCompatActivity() {
                 putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
+            if (::webView.isInitialized) {
+                webView.evaluateJavascript(
+                    "window.onNativeScreenStarted && window.onNativeScreenStarted();",
+                    null
+                )
+            }
+        } else if (::webView.isInitialized) {
+            webView.evaluateJavascript(
+                "window.onNativeScreenCancelled && window.onNativeScreenCancelled();",
+                null
+            )
         }
     }
 
@@ -160,6 +173,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::webView.isInitialized) {
+            webView.resumeTimers()
+        }
+    }
+
     override fun onDestroy() {
         ScreenCaptureService.onFrameReady = null
         stopService(Intent(this, ScreenCaptureService::class.java))
@@ -222,6 +242,50 @@ class MainActivity : AppCompatActivity() {
                     data = Uri.fromParts("package", packageName, null)
                 }
                 startActivity(intent)
+            }
+        }
+
+        @JavascriptInterface
+        fun getLaunchableApps(): String {
+            return try {
+                val pm = packageManager
+                val queryIntent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                }
+                val resolveInfos = pm.queryIntentActivities(queryIntent, 0)
+                val seen = HashSet<String>()
+                val list = mutableListOf<Pair<String, String>>()
+                for (ri in resolveInfos) {
+                    val pkg = ri.activityInfo?.packageName ?: continue
+                    if (pkg == packageName || !seen.add(pkg)) continue
+                    val label = ri.loadLabel(pm)?.toString()?.trim()
+                    val name = if (!label.isNullOrEmpty()) label else pkg
+                    list.add(Pair(name, pkg))
+                }
+                list.sortBy { it.first.lowercase() }
+                val arr = JSONArray()
+                for ((name, pkg) in list) {
+                    val obj = JSONObject()
+                    obj.put("name", name)
+                    obj.put("pkg", pkg)
+                    arr.put(obj)
+                }
+                arr.toString()
+            } catch (_: Exception) {
+                "[]"
+            }
+        }
+
+        @JavascriptInterface
+        fun launchApp(pkg: String): Boolean {
+            return try {
+                val launchIntent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                val ctx: android.content.Context = RemoteControlService.instance ?: this@MainActivity
+                ctx.startActivity(launchIntent)
+                true
+            } catch (_: Exception) {
+                false
             }
         }
     }

@@ -244,6 +244,10 @@
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6"/></svg>
             <span>Panel</span>
           </button>
+          <button class="nav-pill-btn primary-pill" id="btnRemoteApps" title="Open Apps on Remote Phone">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            <span>Apps</span>
+          </button>
         </div>
       </div>
 
@@ -446,9 +450,9 @@
         <div class="download-option">
           <div class="download-option-head">
             <strong>Android App (.apk)</strong>
-            <span class="download-badge recommended">Full Control</span>
+            <span class="download-badge recommended">Required for All Apps</span>
           </div>
-          <p class="hint">Full screen sharing &amp; remote touch control across all apps on Android phones.</p>
+          <p class="hint"><strong>Required on the phone being controlled</strong> to view the Home screen, open WhatsApp/Settings/all apps, and tap remotely.</p>
           <a id="btnDownloadApk" class="btn btn-primary" href="https://github.com/ahmadalibyteforceITSolution/anydesk/releases/latest/download/DeskLink-Android.apk" download="DeskLink-Android.apk">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             Download Android APK
@@ -458,10 +462,10 @@
 
         <div class="download-option">
           <div class="download-option-head">
-            <strong>Instant Web App (PWA)</strong>
-            <span class="download-badge">Android / Desktop</span>
+            <strong>Web App (PWA — Viewer / Browser Only)</strong>
+            <span class="download-badge">View Other Phones</span>
           </div>
-          <p class="hint">Install directly from Chrome/Edge without an APK — zero storage setup.</p>
+          <p class="hint">Great for viewing &amp; controlling another Android APK phone or sharing Desktop/Camera/Board. (Android browsers block sharing other apps without the APK.)</p>
           <button type="button" id="btnDownloadPwa" class="btn btn-ghost">Install Web App Now</button>
         </div>
 
@@ -480,6 +484,22 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
           Show QR Code for Another Phone
         </button>
+      </div>
+    </div>
+
+    <!-- REMOTE INSTALLED APPS LAUNCHER MODAL -->
+    <div class="modal-backdrop hidden" id="remoteAppsModal">
+      <div class="modal-card download-modal-card">
+        <div class="modal-head">
+          <h3>Open App on Remote Phone</h3>
+          <button class="icon-btn" id="btnCloseRemoteApps" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <input type="search" id="remoteAppsSearch" class="text-input" placeholder="Search apps (e.g. WhatsApp, Settings, Chrome)..." autocomplete="off" />
+        <div id="remoteAppsList" class="remote-apps-list">
+          <div class="empty-state">Loading installed apps...</div>
+        </div>
       </div>
     </div>
 

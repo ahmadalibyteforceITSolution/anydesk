@@ -118,6 +118,7 @@
     relayStreamingActive: false,
     lastRelaySentAt: 0,
     lastNativeDataUrl: null,
+    remoteApps: [],
     pendingIncoming: null, // { fromId, fromName, fromDeviceType, sessionId }
     pendingOutgoing: null, // { targetId, sessionId, timer }
 
@@ -628,6 +629,31 @@
     img.src = dataUrl;
   };
 
+  window.onNativeScreenStarted = () => {
+    if (state.inSession && state.role === 'host') {
+      toast('Full phone screen capture active — Home & all apps ready!', 'success', 2600);
+    }
+  };
+
+  window.onNativeScreenCancelled = () => {
+    if (state.inSession && state.role === 'host') {
+      toast('Screen share permission was cancelled. Tap Switch Source or allow "Start now".', 'error', 4500);
+      const canvas = $('nativeScreenCanvas');
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#0F1117';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#FCA5A5';
+        ctx.font = 'bold 20px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Permission Cancelled', canvas.width / 2, canvas.height / 2 - 14);
+        ctx.fillStyle = '#98A2B3';
+        ctx.font = '15px sans-serif';
+        ctx.fillText('Tap "Start now" on Android prompt', canvas.width / 2, canvas.height / 2 + 18);
+      }
+    }
+  };
+
   function refreshAndroidControlBanner() {
     if (!isAndroidApp) return;
     try {
@@ -849,7 +875,10 @@
           $('pendingModal').classList.add('hidden');
           await startViewerSession(msg.fromId, 'Remote Device', msg.sessionId, {
             control: true, audio: true, fileTransfer: true, chat: true
-          }, false);
+          }, Boolean(msg.isNativeAndroid));
+        } else if (msg.isNativeAndroid && !state.peerIsNativeAndroid) {
+          state.peerIsNativeAndroid = true;
+          $('remoteNavBar').classList.remove('hidden');
         }
         if (!state.inSession || state.role !== 'viewer' || !state.pc || msg.sessionId !== state.sessionId) return;
         $('stageOverlayText').textContent = 'Negotiating encrypted P2P media stream...';
@@ -924,6 +953,11 @@
       case 'remote-tap':
       case 'remote-swipe':
       case 'remote-action':
+      case 'list-apps':
+      case 'apps-list':
+      case 'launch-app':
+      case 'app-launched':
+      case 'host-mode-note':
       case 'draw-seg':
       case 'draw-clear':
       case 'chat':
@@ -981,19 +1015,29 @@
     }, 100);
   }
 
-  function initBoardCanvas() {
+  function initBoardCanvas(reason = '') {
     const canvas = $('boardSourceCanvas');
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#121622';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#EF443B';
-    ctx.font = 'bold 34px sans-serif';
+    ctx.font = 'bold 30px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('DeskLink Live Board', canvas.width / 2, canvas.height / 2 - 40);
-    ctx.fillStyle = '#98A2B3';
-    ctx.font = '22px sans-serif';
-    ctx.fillText('Tap "Pick Photo / Screenshot" below', canvas.width / 2, canvas.height / 2 + 12);
-    ctx.fillText('or draw live from either phone!', canvas.width / 2, canvas.height / 2 + 48);
+    ctx.fillText('DeskLink Live Board', canvas.width / 2, canvas.height / 2 - 68);
+    ctx.fillStyle = '#E5E7EB';
+    ctx.font = '18px sans-serif';
+    if (reason === 'mobile-browser') {
+      ctx.fillText('Phone is using Web Browser (not APK)', canvas.width / 2, canvas.height / 2 - 20);
+      ctx.fillStyle = '#98A2B3';
+      ctx.font = '16px sans-serif';
+      ctx.fillText('Install & open DeskLink Android APK', canvas.width / 2, canvas.height / 2 + 16);
+      ctx.fillText('on the target phone to see Home & all apps', canvas.width / 2, canvas.height / 2 + 44);
+    } else {
+      ctx.fillStyle = '#98A2B3';
+      ctx.font = '20px sans-serif';
+      ctx.fillText('Tap "Pick Photo / Screenshot" below', canvas.width / 2, canvas.height / 2 + 4);
+      ctx.fillText('or draw live from either phone!', canvas.width / 2, canvas.height / 2 + 38);
+    }
     startCanvasPump(canvas);
     return canvas.captureStream(15);
   }
@@ -1001,6 +1045,7 @@
   async function acquireMediaStream(mode) {
     stopCanvasPump();
     const vc = getVideoConstraints();
+    const browserReason = (!isAndroidApp && deviceInfo.isMobile) ? 'mobile-browser' : '';
     if (mode === 'screen') {
       if (isAndroidApp && window.AndroidBridge?.startScreenCapture) {
         const canvas = $('nativeScreenCanvas');
@@ -1008,9 +1053,12 @@
         ctx.fillStyle = '#0F1117';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.fillStyle = '#F3F5F9';
-        ctx.font = 'bold 26px sans-serif';
+        ctx.font = 'bold 24px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('Starting Android Screen Share...', canvas.width / 2, canvas.height / 2);
+        ctx.fillText('Starting Android Screen Share...', canvas.width / 2, canvas.height / 2 - 12);
+        ctx.fillStyle = '#98A2B3';
+        ctx.font = '16px sans-serif';
+        ctx.fillText('Tap "Start now" on the Android popup', canvas.width / 2, canvas.height / 2 + 22);
         startCanvasPump(canvas);
         window.AndroidBridge.startScreenCapture();
         return { stream: canvas.captureStream(15), actualMode: 'screen' };
@@ -1029,10 +1077,10 @@
           return { stream, actualMode: 'screen' };
         } catch {
           toast('Screen share cancelled or unsupported — switching to Live Board.', 'info', 4000);
-          return { stream: initBoardCanvas(), actualMode: 'board' };
+          return { stream: initBoardCanvas(browserReason), actualMode: 'board' };
         }
       } else {
-        toast('Mobile browsers require the DeskLink Android APK for full OS screen capture. Using Camera/Board.', 'info', 4500);
+        toast('Mobile browsers block full-screen capture. Open DeskLink Android APK on this phone to view & control all apps.', 'info', 5500);
         try {
           const stream = await navigator.mediaDevices.getUserMedia({
             video: { ...vc, facingMode: { ideal: 'environment' } },
@@ -1040,7 +1088,7 @@
           });
           return { stream, actualMode: 'camera-rear' };
         } catch {
-          return { stream: initBoardCanvas(), actualMode: 'board' };
+          return { stream: initBoardCanvas(browserReason), actualMode: 'board' };
         }
       }
     }
@@ -1054,12 +1102,12 @@
         });
         return { stream, actualMode: mode };
       } catch {
-        toast('Camera permission denied — switching to Live Board.', 'error');
-        return { stream: initBoardCanvas(), actualMode: 'board' };
+        toast('Camera permission denied — open DeskLink Android APK to share your screen & apps.', 'error', 4500);
+        return { stream: initBoardCanvas(browserReason), actualMode: 'board' };
       }
     }
 
-    return { stream: initBoardCanvas(), actualMode: 'board' };
+    return { stream: initBoardCanvas(browserReason), actualMode: 'board' };
   }
 
   function sourceModeLabel(mode) {
@@ -1185,7 +1233,8 @@
       const video = $('remoteVideo');
       const img = $('remoteFallbackImg');
       const hasImg = img && !img.classList.contains('hidden');
-      if (!video.videoWidth && !hasImg && state.peerId) {
+      const needsNativeFeed = state.peerIsNativeAndroid && !hasImg && (!state.dc || state.dc.readyState !== 'open');
+      if ((!video.videoWidth && !hasImg && state.peerId) || (needsNativeFeed && state.peerId)) {
         $('stageOverlayText').textContent = 'Switching to Mobile Data / Relay Stream...';
         SignalingClient.sendTo(state.peerId, {
           type: 'need-relay-frames',
@@ -1228,10 +1277,23 @@
       } else if (ice === 'checking' || st === 'connecting') {
         $('stageOverlayText').textContent = 'Connecting across network...';
       } else if (st === 'failed' || ice === 'failed') {
-        $('sessionStats').textContent = 'Connection failed — retry';
-        $('stageOverlay').classList.remove('hidden');
-        $('stageOverlayText').textContent = 'Direct P2P blocked between these two networks. Connect both devices to Wi-Fi or add a TURN server.';
-        toast('P2P connection failed (network/firewall).', 'error', 4000);
+        const img = $('remoteFallbackImg');
+        const hasImg = img && !img.classList.contains('hidden');
+        if (state.role === 'viewer' && state.peerId && !hasImg) {
+          $('sessionStats').textContent = 'Relay Stream · Active';
+          $('stageOverlayText').textContent = 'Switching to Mobile Data Relay Stream...';
+          SignalingClient.sendTo(state.peerId, {
+            type: 'need-relay-frames',
+            sessionId: state.sessionId,
+            active: true
+          });
+          toast('Direct P2P blocked — using encrypted Relay Stream.', 'info', 3000);
+        } else if (!hasImg) {
+          $('sessionStats').textContent = 'Connection failed — retry';
+          $('stageOverlay').classList.remove('hidden');
+          $('stageOverlayText').textContent = 'Direct P2P blocked between these two networks. Connect both devices to Wi-Fi or add a TURN server.';
+          toast('P2P connection failed (network/firewall).', 'error', 4000);
+        }
       } else if (st === 'disconnected' || ice === 'disconnected') {
         $('sessionStats').textContent = 'Reconnecting P2P...';
       }
@@ -1323,6 +1385,7 @@
     } else if (state.inSession && state.peerId) {
       const relayTypes = [
         'pointer-tap', 'remote-tap', 'remote-swipe', 'remote-action',
+        'list-apps', 'apps-list', 'launch-app', 'app-launched', 'host-mode-note',
         'draw-seg', 'draw-clear', 'chat', 'clipboard-text'
       ];
       if (relayTypes.includes(obj.type)) {
@@ -1377,8 +1440,17 @@
     await SignalingClient.sendTo(callerId, {
       type: 'rtc-offer',
       sessionId,
+      isNativeAndroid: isAndroidApp,
       offer: { type: offer.type, sdp: offer.sdp }
     });
+
+    if (actualMode === 'board' && !isAndroidApp && deviceInfo.isMobile) {
+      setTimeout(() => {
+        if (state.inSession && state.role === 'host') {
+          dcSend({ type: 'host-mode-note', mode: 'board', isMobileBrowser: true });
+        }
+      }, 900);
+    }
 
     startStatsPolling();
   }
@@ -1490,6 +1562,7 @@
     clearOverlayCanvas();
     $('remotePointer').classList.add('hidden');
     $('remoteNavBar').classList.add('hidden');
+    $('remoteAppsModal')?.classList.add('hidden');
     $('chatDrawer').classList.add('hidden');
     $('sessionView').classList.add('hidden');
     $('mainTopbar').classList.remove('hidden');
@@ -1501,9 +1574,38 @@
     state.sessionId = null;
     state.peerIsNativeAndroid = false;
     state.lastNativeDataUrl = null;
+    state.remoteApps = [];
     state.warnedControlDisabled = false;
     state.pendingIce = [];
     state.rxFile = null;
+  }
+
+  function renderRemoteAppsList(filterText = '') {
+    const listEl = $('remoteAppsList');
+    if (!listEl) return;
+    const q = filterText.trim().toLowerCase();
+    const items = (state.remoteApps || []).filter((a) =>
+      !q || (a.name && a.name.toLowerCase().includes(q)) || (a.pkg && a.pkg.toLowerCase().includes(q))
+    );
+    if (!items.length) {
+      listEl.innerHTML = `<div class="empty-state">${q ? 'No matching apps found.' : 'No launchable apps reported.'}</div>`;
+      return;
+    }
+    listEl.innerHTML = '';
+    items.forEach((app) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'remote-app-item';
+      btn.innerHTML = `<div class="remote-app-meta"><span class="remote-app-name"></span><span class="remote-app-pkg"></span></div><span class="badge-pill">Open</span>`;
+      btn.querySelector('.remote-app-name').textContent = app.name || app.pkg;
+      btn.querySelector('.remote-app-pkg').textContent = app.pkg || '';
+      btn.onclick = () => {
+        dcSend({ type: 'launch-app', pkg: app.pkg, name: app.name });
+        $('remoteAppsModal').classList.add('hidden');
+        toast(`Opening ${app.name || app.pkg} on remote phone...`, 'info', 2000);
+      };
+      listEl.appendChild(btn);
+    });
   }
 
   // ===== Live WebRTC Stats =====
@@ -1747,6 +1849,39 @@
           }
         }
         break;
+      case 'list-apps':
+        if (state.role === 'host' && isAndroidApp && window.AndroidBridge?.getLaunchableApps) {
+          try {
+            const apps = JSON.parse(window.AndroidBridge.getLaunchableApps() || '[]');
+            dcSend({ type: 'apps-list', apps });
+          } catch {
+            dcSend({ type: 'apps-list', apps: [] });
+          }
+        }
+        break;
+      case 'apps-list':
+        if (state.role === 'viewer') {
+          state.remoteApps = Array.isArray(msg.apps) ? msg.apps : [];
+          renderRemoteAppsList($('remoteAppsSearch')?.value || '');
+        }
+        break;
+      case 'launch-app':
+        if (state.role === 'host' && state.permissions.control && isAndroidApp && msg.pkg && window.AndroidBridge?.launchApp) {
+          const ok = window.AndroidBridge.launchApp(msg.pkg);
+          dcSend({ type: 'app-launched', ok, name: msg.name || msg.pkg });
+        }
+        break;
+      case 'app-launched':
+        if (state.role === 'viewer') {
+          if (msg.ok) toast(`Opened ${msg.name} on remote phone`, 'success', 2200);
+          else toast(`Could not open ${msg.name}`, 'error', 2800);
+        }
+        break;
+      case 'host-mode-note':
+        if (state.role === 'viewer' && msg.mode === 'board' && msg.isMobileBrowser) {
+          toast('Remote phone is open in a web browser. Open DeskLink Android APK on that phone to view & control all apps.', 'info', 6000);
+        }
+        break;
       case 'draw-seg':
         drawSegment(msg.x1, msg.y1, msg.x2, msg.y2, '#FACC15');
         break;
@@ -1878,8 +2013,14 @@
     $('myDeviceNameChip').textContent = state.deviceName;
     $('myAddressId').textContent = formatId(state.myId);
 
-    // Hide install banner if already installed as PWA or native Android APK
-    if (isAndroidApp || isStandalone) {
+    // Hide install banner if already installed as native Android APK
+    if (isAndroidApp) {
+      $('installBanner').classList.add('hidden');
+    } else if (/Android/i.test(navigator.userAgent)) {
+      if ($('installBannerTitle')) $('installBannerTitle').textContent = 'Install DeskLink Android APK';
+      if ($('installBannerDesc')) $('installBannerDesc').textContent = 'Required on this phone to view Home screen, WhatsApp & open all apps remotely.';
+      if ($('btnBannerInstall')) $('btnBannerInstall').textContent = 'Get APK';
+    } else if (isStandalone) {
       $('installBanner').classList.add('hidden');
     }
 
@@ -2050,13 +2191,31 @@
       }
     };
 
-    // Remote Android Navigation Buttons
+    // Remote Android Navigation & App Launcher Buttons
     $('btnRemoteBack').onclick = () => dcSend({ type: 'remote-action', action: 'back' });
     $('btnRemoteHome').onclick = () => dcSend({ type: 'remote-action', action: 'home' });
     $('btnRemoteRecents').onclick = () => dcSend({ type: 'remote-action', action: 'recents' });
     const btnQuick = $('btnRemoteQuickSettings');
     if (btnQuick) {
       btnQuick.onclick = () => dcSend({ type: 'remote-action', action: 'quick_settings' });
+    }
+    const btnApps = $('btnRemoteApps');
+    if (btnApps) {
+      btnApps.onclick = () => {
+        if (!state.peerIsNativeAndroid) {
+          return toast('Target phone must use DeskLink Android APK to open installed apps.', 'info', 3500);
+        }
+        $('remoteAppsSearch').value = '';
+        $('remoteAppsList').innerHTML = '<div class="empty-state">Loading installed apps from remote phone...</div>';
+        $('remoteAppsModal').classList.remove('hidden');
+        dcSend({ type: 'list-apps' });
+      };
+    }
+    if ($('btnCloseRemoteApps')) {
+      $('btnCloseRemoteApps').onclick = () => $('remoteAppsModal').classList.add('hidden');
+    }
+    if ($('remoteAppsSearch')) {
+      $('remoteAppsSearch').oninput = (e) => renderRemoteAppsList(e.target.value);
     }
 
     // Session toolbar controls
@@ -2254,7 +2413,7 @@
         $('chatDrawer').classList.add('hidden');
         return true;
       }
-      for (const id of ['downloadModal', 'qrModal', 'settingsModal', 'textModal', 'incomingModal', 'pendingModal']) {
+      for (const id of ['remoteAppsModal', 'downloadModal', 'qrModal', 'settingsModal', 'textModal', 'incomingModal', 'pendingModal']) {
         const el = $(id);
         if (el && !el.classList.contains('hidden')) {
           el.classList.add('hidden');
