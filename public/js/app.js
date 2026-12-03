@@ -568,7 +568,7 @@
 
   // ===== PWA Install & Service Worker =====
   if ('serviceWorker' in navigator && !isAndroidApp) {
-    navigator.serviceWorker.register('/sw.js?v=12').then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=13').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
@@ -1381,8 +1381,12 @@
 
   function dcSend(obj) {
     if (state.dc && state.dc.readyState === 'open') {
-      state.dc.send(JSON.stringify(obj));
-    } else if (state.inSession && state.peerId) {
+      try {
+        state.dc.send(JSON.stringify(obj));
+        return;
+      } catch {}
+    }
+    if (state.inSession && state.peerId) {
       const relayTypes = [
         'pointer-tap', 'remote-tap', 'remote-swipe', 'remote-action',
         'list-apps', 'apps-list', 'launch-app', 'app-launched', 'host-mode-note',
@@ -1562,6 +1566,7 @@
     clearOverlayCanvas();
     $('remotePointer').classList.add('hidden');
     $('remoteNavBar').classList.add('hidden');
+    $('viewerBrowserNotice')?.classList.add('hidden');
     $('remoteAppsModal')?.classList.add('hidden');
     $('chatDrawer').classList.add('hidden');
     $('sessionView').classList.add('hidden');
@@ -1879,6 +1884,7 @@
         break;
       case 'host-mode-note':
         if (state.role === 'viewer' && msg.mode === 'board' && msg.isMobileBrowser) {
+          $('viewerBrowserNotice')?.classList.remove('hidden');
           toast('Remote phone is open in a web browser. Open DeskLink Android APK on that phone to view & control all apps.', 'info', 6000);
         }
         break;
@@ -2213,6 +2219,9 @@
     }
     if ($('btnCloseRemoteApps')) {
       $('btnCloseRemoteApps').onclick = () => $('remoteAppsModal').classList.add('hidden');
+    }
+    if ($('btnCloseViewerNotice')) {
+      $('btnCloseViewerNotice').onclick = () => $('viewerBrowserNotice').classList.add('hidden');
     }
     if ($('remoteAppsSearch')) {
       $('remoteAppsSearch').oninput = (e) => renderRemoteAppsList(e.target.value);

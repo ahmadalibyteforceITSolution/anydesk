@@ -33,7 +33,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_DATA = "result_data"
         private const val CHANNEL_ID = "desklink_capture"
         private const val NOTIFICATION_ID = 1001
-        private const val MAX_WIDTH = 540
+        private const val MAX_WIDTH = 480
         private const val FRAME_INTERVAL_MS = 100L
 
         @Volatile
@@ -169,7 +169,11 @@ class ScreenCaptureService : Service() {
                 }
 
                 val out = ByteArrayOutputStream()
-                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 55, out)
+                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 48, out)
+                if (out.size() > 38000) {
+                    out.reset()
+                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, 30, out)
+                }
                 finalBitmap.recycle()
 
                 val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
