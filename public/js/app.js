@@ -2290,6 +2290,9 @@
       $('authGate').classList.add('hidden');
       $('mainTopbar').classList.remove('hidden');
       $('homeView').classList.remove('hidden');
+      if (!state.pendingAutoConnectId) {
+        $('remoteIdInput').value = '';
+      }
       if (user?.name) {
         state.deviceName = `${user.name} (${deviceInfo.name})`.slice(0, 40);
         localStorage.setItem('desklink_name', state.deviceName);

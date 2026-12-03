@@ -78,7 +78,7 @@ jobs:
       - name: Publish GitHub Release APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.9
-          name: DeskLink Android App v1.0.9
+          tag_name: v1.0.10
+          name: DeskLink Android App v1.0.10
           make_latest: true
           files: DeskLink-Android.apk
