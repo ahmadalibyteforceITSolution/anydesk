@@ -1,34 +1,46 @@
-# anydesk
+# DeskLink (AnyDesk Clone — Web + Android APK)
 
-**DeskLink** — A mobile-first **AnyDesk-style Remote Screen Sharing Web App (PWA)** built with Node.js, Express, WebSockets, and WebRTC.
+**DeskLink** is a mobile-first **AnyDesk-style Remote Screen Sharing & Control** application with:
+1. **Live Web App (PWA)** — instant browser & home-screen installation on Android, iPhone, Windows, and Mac.
+2. **Native Android App (`DeskLink-Android.apk`)** — full OS-level screen sharing across all apps (`MediaProjection`) plus real remote touch taps, swipes, and Back/Home/Recents control (`AccessibilityService`).
 
-## Features
+---
 
-- **Installable Mobile Web App (PWA)** — Open on Android/iOS and tap **Install / Add to Home Screen** for a fullscreen native-like experience.
-- **9-Digit AnyDesk-Style Address ID** — Persistent ID per device with 1-tap **Copy** and **Share Connect Link**.
-- **Mobile-to-Mobile Sharing Modes**:
-  - **Screen Share** (`getDisplayMedia`)
-  - **Rear & Front Camera** (live switch mid-session)
-  - **Photo / Live Interactive Board** (share screenshots/photos and annotate live from either phone)
-- **Live Remote Touch Pointer & Drawing Annotations** — Tap ripples, glowing cursor, and real-time freehand drawing over the shared screen.
-- **Encrypted P2P Chat, Clipboard Sync & File Transfer** — Send messages, text/OTPs, photos, and files directly peer-to-peer over WebRTC DataChannels.
-- **Accept / Decline Security Prompt & Unattended Access Password** — Full permission control before any session starts.
-- **Built-in QR Code & Local HTTPS** — Scan the QR code on the same Wi-Fi to open on any mobile phone immediately.
+## Download on Mobile
 
-## Quick Start (Local / Wi-Fi Mobile Testing)
+- **Android Phone (Full Screen Control APK)**:
+  Download directly from GitHub Releases:
+  `https://github.com/ahmadalibyteforceITSolution/anydesk/releases/latest/download/DeskLink-Android.apk`
+  *(Or tap **Download** in the top bar of the DeskLink web app!)*
+- **Android / Desktop Instant Web App (PWA)**:
+  Open your Vercel URL in Chrome/Edge and tap **Download → Install Web App Now**.
+- **iPhone / iPad (iOS Safari)**:
+  Open your Vercel URL in **Safari**, tap **Share (↑)**, then tap **Add to Home Screen**.
+
+---
+
+## How Signaling Works (Zero-Config on Vercel + Local)
+
+DeskLink uses native browser **WebRTC (`RTCPeerConnection` + `RTCDataChannel`)** with automatic multi-transport signaling:
+1. **Local / LAN Wi-Fi (`node server.js`)**: Automatically uses the built-in WebSocket server (`ws://` / `wss://`).
+2. **Vercel / Android APK (Global 4G/5G/Wi-Fi)**: Automatically connects via **MQTT-over-WSS** (`broker.emqx.io` / `broker.hivemq.com`) with an automatic **HTTPS `/api/signal`** serverless fallback on port 443.
+
+---
+
+## Run Locally (PC + Mobile on Same Wi-Fi)
 
 ```bash
 npm install
 npm start
 ```
 
-- **PC Browser**: `http://localhost:3000` (or `https://localhost:3443`)
+- **PC Browser**: `http://localhost:3000`
 - **Mobile Phones (same Wi-Fi)**: Tap the **QR icon** in the top-right bar and scan with your phone camera (opens `https://<your-pc-ip>:3443`).
-  - *Note*: On first open over local Wi-Fi HTTPS, tap **Advanced → Proceed** once for the local self-signed certificate so WebRTC & PWA Install work properly.
 
-## Deploy Online (Access Over Mobile Data / 4G / 5G)
+---
 
-Deploy this repo directly on **Render**, **Railway**, or **Fly.io** as a Node.js web service:
-- **Build Command**: `npm install`
-- **Start Command**: `npm start`
-- The server automatically uses `process.env.PORT` with the host's HTTPS certificate.
+## Deploy on Vercel
+
+1. Import this repository at https://vercel.com/new.
+2. Click **Deploy** — [vercel.json](vercel.json) serves `public/` statically over HTTPS and mounts `api/signal.js` at `/api/signal`.
+3. Every push to `main` also triggers `.github/workflows/build-apk.yml` to build and publish the latest `DeskLink-Android.apk` automatically.

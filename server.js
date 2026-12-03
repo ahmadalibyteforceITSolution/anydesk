@@ -14,7 +14,10 @@ const IS_CLOUD = Boolean(process.env.PORT);
 const HTTP_PORT = parseInt(process.env.PORT || '3000', 10);
 const HTTPS_PORT = parseInt(process.env.HTTPS_PORT || '3443', 10);
 
+const signalHandler = require('./api/signal');
+
 app.use(express.json());
+app.all('/api/signal', signalHandler);
 app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('sw.js')) {
@@ -65,6 +68,7 @@ app.get('/api/info', async (req, res) => {
 
   res.json({
     onlineCount: peers.size,
+    wsEnabled: true,
     isCloud: IS_CLOUD,
     httpPort: HTTP_PORT,
     httpsPort: IS_CLOUD ? null : HTTPS_PORT,
@@ -75,15 +79,15 @@ app.get('/api/info', async (req, res) => {
   });
 });
 
-// Connected peers map: peerId (9 digits) -> { ws, id, deviceName, deviceType, unattendedEnabled, unattendedHash, activePeerId }
+// Connected peers map: peerId (9-10 digits) -> { ws, id, deviceName, deviceType, unattendedEnabled, unattendedHash, activePeerId }
 const peers = new Map();
 
 function generateUniqueId() {
   for (let i = 0; i < 100; i++) {
-    const id = String(Math.floor(100000000 + Math.random() * 900000000));
+    const id = '1' + String(Math.floor(100000000 + Math.random() * 900000000));
     if (!peers.has(id)) return id;
   }
-  return String(Date.now()).slice(-9);
+  return '1' + String(Date.now()).slice(-9);
 }
 
 function sendJson(ws, data) {
@@ -93,7 +97,7 @@ function sendJson(ws, data) {
 }
 
 function sanitizeId(raw) {
-  return String(raw || '').replace(/\D/g, '').slice(0, 9);
+  return String(raw || '').replace(/\D/g, '').slice(0, 10);
 }
 
 function attachWebSocketServer(server) {
@@ -118,7 +122,7 @@ function attachWebSocketServer(server) {
       switch (msg.type) {
         case 'register': {
           let requestedId = sanitizeId(msg.id);
-          if (requestedId.length !== 9) {
+          if (requestedId.length < 9 || requestedId.length > 10) {
             requestedId = generateUniqueId();
           } else if (peers.has(requestedId) && peers.get(requestedId).ws !== ws) {
             // Reconnect takeover if same device token, else allocate new ID
@@ -188,8 +192,8 @@ function attachWebSocketServer(server) {
           if (!me) return;
 
           const targetId = sanitizeId(msg.targetId);
-          if (!targetId || targetId.length !== 9) {
-            sendJson(ws, { type: 'connect-error', message: 'Please enter a valid 9-digit DeskLink ID.' });
+          if (!targetId || targetId.length < 9 || targetId.length > 10) {
+            sendJson(ws, { type: 'connect-error', message: 'Please enter a valid 9 or 10-digit DeskLink ID.' });
             return;
           }
           if (targetId === me.id) {
@@ -312,6 +316,25 @@ function attachWebSocketServer(server) {
               reason: msg.reason || 'Remote device ended the session.'
             });
           }
+          break;
+        }
+
+        case 'relay': {
+          const targetId = sanitizeId(msg.toId);
+          const target = peers.get(targetId);
+          if (!target) {
+            sendJson(ws, {
+              type: 'relay-error',
+              toId: targetId,
+              message: `Device ${targetId} is offline or not open in DeskLink.`
+            });
+            return;
+          }
+          sendJson(target.ws, {
+            type: 'relay',
+            fromId: ws.peerId,
+            payload: msg.payload
+          });
           break;
         }
 

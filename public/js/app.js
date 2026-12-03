@@ -3,7 +3,6 @@
 
   // ===== Utilities =====
   const $ = (id) => document.getElementById(id);
-  const PEER_PREFIX = 'desklink-v1-';
   const sanitizeId = (v) => String(v || '').replace(/\D/g, '').slice(0, 10);
   const formatId = (id) => {
     const clean = sanitizeId(id);
@@ -19,6 +18,10 @@
     return clean;
   };
   const generate10DigitId = () => '1' + String(Math.floor(100000000 + Math.random() * 900000000));
+  const newSessionId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+  const isAndroidApp = Boolean(window.AndroidBridge);
+  const isStandalone = window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
 
   const SVG = {
     phone: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>',
@@ -48,7 +51,8 @@
     const ua = navigator.userAgent || '';
     const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
     let name = 'Web Device';
-    if (/Android/i.test(ua)) name = 'Android Phone';
+    if (isAndroidApp) name = 'Android App';
+    else if (/Android/i.test(ua)) name = 'Android Phone';
     else if (/iPhone/i.test(ua)) name = 'iPhone';
     else if (/iPad/i.test(ua)) name = 'iPad';
     else if (/Windows/i.test(ua)) name = 'Windows PC';
@@ -79,35 +83,40 @@
 
   const state = {
     myId: savedId,
+    deviceToken: localStorage.getItem('desklink_token') || (Math.random().toString(36).slice(2) + Date.now().toString(36)),
     deviceName: localStorage.getItem('desklink_name') || deviceInfo.name,
-    deviceType: deviceInfo.isMobile ? 'mobile' : 'desktop',
+    deviceType: (deviceInfo.isMobile || isAndroidApp) ? 'mobile' : 'desktop',
     quality: localStorage.getItem('desklink_quality') || 'auto',
     unattendedEnabled: localStorage.getItem('desklink_unattended') === '1',
     unattendedHash: localStorage.getItem('desklink_unattended_hash') || null,
-    shareMode: localStorage.getItem('desklink_share_mode') || (navigator.mediaDevices?.getDisplayMedia ? 'screen' : 'camera-rear'),
+    shareMode: localStorage.getItem('desklink_share_mode') || ((isAndroidApp || navigator.mediaDevices?.getDisplayMedia) ? 'screen' : 'camera-rear'),
     recents: JSON.parse(localStorage.getItem('desklink_recents') || '[]'),
 
-    peer: null,
-    peerReady: false,
+    signalingReady: false,
 
-    // Active session
+    // Active WebRTC session
     inSession: false,
     role: null, // 'host' | 'viewer'
+    sessionId: null,
     peerId: null,
     peerName: '',
+    peerIsNativeAndroid: false,
     permissions: { control: true, audio: true, fileTransfer: true, chat: true },
-    dataConn: null,
-    mediaCall: null,
+    pc: null,
+    dc: null,
+    pendingIce: [],
     localStream: null,
     currentSourceMode: 'screen',
     statsTimer: null,
-    pendingIncoming: null, // { conn, fromId, fromName, fromDeviceType }
-    pendingOutgoingConn: null,
+    pendingIncoming: null, // { fromId, fromName, fromDeviceType, sessionId }
+    pendingOutgoing: null, // { targetId, sessionId, timer }
 
     // UI tools
     activeTool: 'pointer', // 'pointer' | 'draw'
     isDrawing: false,
     lastNormPt: null,
+    pointerStartPt: null,
+    pointerStartTime: 0,
     unreadChats: 0,
     audioEnabled: false,
 
@@ -118,41 +127,299 @@
     deferredInstallPrompt: null
   };
 
-  const PEER_CONFIG = {
-    debug: 1,
-    config: {
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun2.l.google.com:19302' },
-        { urls: 'stun:stun3.l.google.com:19302' }
-      ]
+  localStorage.setItem('desklink_token', state.deviceToken);
+
+  const ICE_CONFIG = {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun2.l.google.com:19302' },
+      { urls: 'stun:stun3.l.google.com:19302' }
+    ]
+  };
+
+  // ===== Status Pill =====
+  function setServerStatus(online, text) {
+    state.signalingReady = online;
+    const dot = $('serverStatus').querySelector('.dot');
+    dot.className = 'dot ' + (online ? 'online' : 'offline');
+    $('serverStatusText').textContent = text;
+  }
+
+  // ===== Multi-Transport Zero-Error Signaling Client =====
+  // 1. Local WebSocket (server.js) if /api/info reports wsEnabled: true
+  // 2. MQTT-over-WSS (EMQX -> HiveMQ) for Vercel / Android APK with zero retry spam
+  // 3. HTTPS /api/signal relay fallback on standard port 443
+  const SignalingClient = {
+    mode: null, // 'ws' | 'mqtt' | 'http'
+    ws: null,
+    mqttClient: null,
+    pollTimer: null,
+    onMsgHandler: null,
+    isFastPolling: false,
+    stopped: false,
+    apiBase: (location.protocol === 'https:' && location.hostname === 'appassets.androidplatform.net')
+      ? 'https://anydesk-theta.vercel.app'
+      : '',
+
+    onMessage(fn) {
+      this.onMsgHandler = fn;
+    },
+
+    dispatch(msg) {
+      if (this.onMsgHandler && msg && typeof msg === 'object') {
+        this.onMsgHandler(msg);
+      }
+    },
+
+    async start() {
+      this.stopped = false;
+      setServerStatus(false, 'Connecting...');
+
+      // Step 1: Probe same-origin /api/info for local Node.js WebSocket server
+      if (!this.apiBase) {
+        try {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 1500);
+          const res = await fetch('/api/info', { signal: ctrl.signal, cache: 'no-store' });
+          clearTimeout(t);
+          if (res.ok) {
+            const info = await res.json();
+            if (info && info.wsEnabled) {
+              this.connectLocalWs();
+              return;
+            }
+          }
+        } catch {}
+      }
+
+      // Step 2: Try public MQTT-over-WSS brokers cleanly (no infinite reconnect loops)
+      if (typeof window.mqtt !== 'undefined') {
+        const brokers = [
+          'wss://broker.emqx.io:8084/mqtt',
+          'wss://broker.hivemq.com:8884/mqtt'
+        ];
+        for (const url of brokers) {
+          const ok = await this.probeMqttBroker(url);
+          if (ok) return;
+        }
+      }
+
+      // Step 3: Fallback to HTTPS /api/signal serverless relay
+      this.startHttpRelay();
+    },
+
+    connectLocalWs() {
+      this.mode = 'ws';
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${proto}//${location.host}`);
+      this.ws = ws;
+
+      ws.onopen = () => {
+        ws.send(JSON.stringify({
+          type: 'register',
+          id: state.myId,
+          deviceToken: state.deviceToken,
+          deviceName: state.deviceName,
+          deviceType: state.deviceType,
+          unattendedEnabled: state.unattendedEnabled,
+          unattendedHash: state.unattendedHash
+        }));
+      };
+
+      ws.onmessage = (event) => {
+        let msg;
+        try { msg = JSON.parse(event.data); } catch { return; }
+
+        if (msg.type === 'registered') {
+          state.myId = msg.id;
+          localStorage.setItem('desklink_id', msg.id);
+          $('myAddressId').textContent = formatId(msg.id);
+          setServerStatus(true, `Ready · Local WS (${msg.onlineCount})`);
+          return;
+        }
+        if (msg.type === 'relay' && msg.payload) {
+          this.dispatch(msg.payload);
+          return;
+        }
+        if (msg.type === 'relay-error') {
+          if (state.pendingOutgoing && state.pendingOutgoing.targetId === msg.toId) {
+            clearTimeout(state.pendingOutgoing.timer);
+            state.pendingOutgoing = null;
+            $('pendingModal').classList.add('hidden');
+            toast(msg.message || 'Remote device is offline.', 'error');
+          }
+          return;
+        }
+      };
+
+      ws.onclose = () => {
+        if (this.stopped) return;
+        setServerStatus(false, 'Reconnecting...');
+        setTimeout(() => {
+          if (!this.stopped && this.mode === 'ws') this.connectLocalWs();
+        }, 2500);
+      };
+
+      ws.onerror = () => {
+        try { ws.close(); } catch {}
+      };
+    },
+
+    probeMqttBroker(brokerUrl) {
+      return new Promise((resolve) => {
+        let settled = false;
+        const clientId = 'dl-' + state.myId + '-' + Math.random().toString(36).slice(2, 7);
+        let client;
+        try {
+          client = window.mqtt.connect(brokerUrl, {
+            clientId,
+            clean: true,
+            connectTimeout: 4500,
+            reconnectPeriod: 0, // Zero spam during probe!
+            keepalive: 30
+          });
+        } catch {
+          resolve(false);
+          return;
+        }
+
+        const failTimer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            try { client.end(true); } catch {}
+            resolve(false);
+          }
+        }, 4500);
+
+        const inboxTopic = `desklink/v1/inbox/${state.myId}`;
+
+        client.on('connect', () => {
+          if (settled) return;
+          client.subscribe(inboxTopic, { qos: 0 }, (err) => {
+            if (settled) return;
+            clearTimeout(failTimer);
+            if (err) {
+              settled = true;
+              try { client.end(true); } catch {}
+              resolve(false);
+              return;
+            }
+            settled = true;
+            this.mode = 'mqtt';
+            this.mqttClient = client;
+            // Enable gentle auto-reconnect only after verified working broker
+            client.options.reconnectPeriod = 4000;
+            setServerStatus(true, 'Ready · Global P2P');
+            resolve(true);
+          });
+        });
+
+        client.on('message', (_topic, payloadBuf) => {
+          try {
+            const msg = JSON.parse(payloadBuf.toString());
+            this.dispatch(msg);
+          } catch {}
+        });
+
+        client.on('reconnect', () => {
+          if (this.mqttClient === client) {
+            setServerStatus(false, 'Reconnecting...');
+          }
+        });
+
+        client.on('offline', () => {
+          if (this.mqttClient === client) {
+            setServerStatus(false, 'Reconnecting...');
+          }
+        });
+
+        client.on('error', () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(failTimer);
+            try { client.end(true); } catch {}
+            resolve(false);
+          }
+        });
+      });
+    },
+
+    startHttpRelay() {
+      this.mode = 'http';
+      setServerStatus(true, 'Ready · HTTPS Relay');
+      const poll = async () => {
+        if (this.stopped || this.mode !== 'http') return;
+        try {
+          const res = await fetch(`${this.apiBase}/api/signal?id=${encodeURIComponent(state.myId)}`, {
+            cache: 'no-store'
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.messages)) {
+              data.messages.forEach((m) => this.dispatch(m));
+            }
+          }
+        } catch {}
+        const interval = (this.isFastPolling || state.inSession || state.pendingOutgoing) ? 450 : 1200;
+        this.pollTimer = setTimeout(poll, interval);
+      };
+      poll();
+    },
+
+    async sendTo(targetId, payload) {
+      const clean = sanitizeId(targetId);
+      const msg = { ...payload, fromId: state.myId };
+
+      if (this.mode === 'ws' && this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'relay', toId: clean, payload: msg }));
+        return true;
+      }
+
+      if (this.mode === 'mqtt' && this.mqttClient && this.mqttClient.connected) {
+        this.mqttClient.publish(`desklink/v1/inbox/${clean}`, JSON.stringify(msg), { qos: 0 });
+        return true;
+      }
+
+      // HTTPS /api/signal fallback
+      try {
+        const res = await fetch(`${this.apiBase}/api/signal`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ toId: clean, msg })
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
     }
   };
 
   // ===== PWA Install & Service Worker =====
-  if ('serviceWorker' in navigator) {
+  if ('serviceWorker' in navigator && !isAndroidApp) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
 
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     state.deferredInstallPrompt = e;
-    $('installBanner').classList.remove('hidden');
+    if (!isAndroidApp && !isStandalone) {
+      $('installBanner').classList.remove('hidden');
+    }
   });
 
   window.addEventListener('appinstalled', () => {
     state.deferredInstallPrompt = null;
     $('installBanner').classList.add('hidden');
+    $('downloadModal').classList.add('hidden');
     toast('DeskLink installed on your phone!', 'success');
   });
 
-  async function triggerInstall() {
+  async function triggerPwaInstall() {
     if (state.deferredInstallPrompt) {
       state.deferredInstallPrompt.prompt();
       await state.deferredInstallPrompt.userChoice;
       state.deferredInstallPrompt = null;
-      $('installBanner').classList.add('hidden');
     } else if (/iPhone|iPad/i.test(navigator.userAgent)) {
       toast('On iPhone/iPad: tap Share (↑) in Safari, then "Add to Home Screen".', 'info', 5500);
     } else {
@@ -160,112 +427,28 @@
     }
   }
 
-  // ===== PeerJS Global P2P Signaling (Works on Vercel & Local!) =====
-  function setServerStatus(online, text) {
-    state.peerReady = online;
-    const dot = $('serverStatus').querySelector('.dot');
-    dot.className = 'dot ' + (online ? 'online' : 'offline');
-    $('serverStatusText').textContent = text;
-  }
-
-  function initPeer() {
-    if (typeof Peer === 'undefined') {
-      setServerStatus(false, 'PeerJS failed to load');
-      toast('Check your internet connection and reload.', 'error');
-      return;
-    }
-
-    if (state.peer) {
-      try { state.peer.destroy(); } catch {}
-    }
-
-    setServerStatus(false, 'Connecting...');
-    const peer = new Peer(PEER_PREFIX + state.myId, PEER_CONFIG);
-    state.peer = peer;
-
-    peer.on('open', () => {
-      $('myAddressId').textContent = formatId(state.myId);
-      setServerStatus(true, 'Ready · Global P2P');
-    });
-
-    peer.on('disconnected', () => {
-      setServerStatus(false, 'Reconnecting...');
-      setTimeout(() => {
-        if (state.peer && !state.peer.destroyed) {
-          try { state.peer.reconnect(); } catch {}
-        }
-      }, 2000);
-    });
-
-    peer.on('error', (err) => {
-      if (err.type === 'unavailable-id') {
-        // ID already open in another tab — allocate a fresh 10-digit ID
-        state.myId = generate10DigitId();
-        localStorage.setItem('desklink_id', state.myId);
-        initPeer();
-        return;
+  // ===== Native Android Screen Capture & Accessibility Bridge =====
+  window.onNativeScreenFrame = (dataUrl) => {
+    const canvas = $('nativeScreenCanvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const img = new Image();
+    img.onload = () => {
+      if (canvas.width !== img.width || canvas.height !== img.height) {
+        canvas.width = img.width;
+        canvas.height = img.height;
       }
-      if (err.type === 'peer-unavailable') {
-        $('pendingModal').classList.add('hidden');
-        state.pendingOutgoingConn = null;
-        toast('Remote device is offline or ID not found.', 'error');
-        return;
-      }
-      if (err.type === 'network' || err.type === 'server-error') {
-        setServerStatus(false, 'Offline · Retrying...');
-      }
-    });
+      ctx.drawImage(img, 0, 0);
+    };
+    img.src = dataUrl;
+  };
 
-    // Incoming DataConnection from another device requesting to view our screen
-    peer.on('connection', (conn) => {
-      conn.on('data', (data) => {
-        if (data && data.type === 'connect-request') {
-          handleIncomingRequest(conn, data);
-        } else if (state.dataConn === conn) {
-          handleDataMessage(data);
-        }
-      });
-
-      conn.on('close', () => {
-        if (state.pendingIncoming && state.pendingIncoming.conn === conn) {
-          $('incomingModal').classList.add('hidden');
-          state.pendingIncoming = null;
-          toast('Caller cancelled the request.', 'info');
-        }
-        if (state.inSession && state.dataConn === conn) {
-          toast('Remote device disconnected.', 'info');
-          cleanupSession(false);
-        }
-      });
-    });
-
-    // Incoming Media Call (when WE are the Viewer and Host sends us their screen stream)
-    peer.on('call', (call) => {
-      if (!state.inSession || state.role !== 'viewer') {
-        call.close();
-        return;
-      }
-      state.mediaCall = call;
-      call.answer(); // Viewer doesn't need to send camera/screen back
-
-      call.on('stream', (remoteStream) => {
-        const video = $('remoteVideo');
-        video.srcObject = remoteStream;
-        video.muted = !state.audioEnabled;
-        video.play().catch(() => {});
-        $('stageOverlay').classList.add('hidden');
-        resizeOverlayCanvas();
-        toast('Encrypted P2P screen stream live!', 'success', 2200);
-        startStatsPolling();
-      });
-
-      call.on('close', () => {
-        if (state.inSession) {
-          toast('Screen share ended by remote device.', 'info');
-          cleanupSession(false);
-        }
-      });
-    });
+  function refreshAndroidControlBanner() {
+    if (!isAndroidApp) return;
+    try {
+      const enabled = Boolean(window.AndroidBridge.isAccessibilityEnabled());
+      $('androidControlBanner').classList.toggle('hidden', enabled);
+    } catch {}
   }
 
   // ===== Recent Devices =====
@@ -287,8 +470,9 @@
 
   function renderRecents() {
     const container = $('recentList');
+    if (!container) return;
     if (!state.recents.length) {
-      container.innerHTML = `<div class="empty-state">No recent connections yet. Enter a 9-digit Remote ID above or scan the QR code on another phone to start.</div>`;
+      container.innerHTML = `<div class="empty-state">No recent connections yet. Enter a Remote ID above or scan the QR code on another phone to start.</div>`;
       return;
     }
 
@@ -331,122 +515,176 @@
       toast('You cannot connect to your own device ID.', 'error');
       return;
     }
-    if (!state.peerReady || !state.peer) {
-      toast('Still connecting to P2P network. Please wait a second...', 'error');
+    if (!state.signalingReady) {
+      toast('Still connecting to signaling network. Please wait a second...', 'error');
       return;
     }
 
     const pwd = $('connectPasswordInput').value.trim();
     const passwordHash = pwd ? await sha256(pwd) : null;
+    const sessionId = newSessionId();
 
     $('pendingTargetText').textContent = `Ringing ${formatId(targetId)}...`;
     $('pendingModal').classList.remove('hidden');
 
-    const conn = state.peer.connect(PEER_PREFIX + targetId, { reliable: true });
-    state.pendingOutgoingConn = conn;
-
-    // Timeout if peer is unreachable
-    const timeout = setTimeout(() => {
-      if (state.pendingOutgoingConn === conn && !state.inSession) {
+    const timer = setTimeout(() => {
+      if (state.pendingOutgoing && state.pendingOutgoing.sessionId === sessionId) {
         $('pendingModal').classList.add('hidden');
-        try { conn.close(); } catch {}
-        state.pendingOutgoingConn = null;
-        toast('No response. Make sure the other phone has DeskLink open.', 'error', 4000);
+        state.pendingOutgoing = null;
+        toast('No response. Make sure the other device has DeskLink open.', 'error', 4200);
       }
     }, 25000);
 
-    conn.on('open', () => {
-      conn.send({
-        type: 'connect-request',
-        fromId: state.myId,
-        fromName: state.deviceName,
-        fromDeviceType: state.deviceType,
-        passwordHash
-      });
+    state.pendingOutgoing = { targetId, sessionId, timer };
+    SignalingClient.isFastPolling = true;
+
+    const sent = await SignalingClient.sendTo(targetId, {
+      type: 'connect-request',
+      sessionId,
+      fromName: state.deviceName,
+      fromDeviceType: state.deviceType,
+      passwordHash
     });
 
-    conn.on('data', (data) => {
-      if (!data) return;
-      if (data.type === 'connect-accepted') {
-        clearTimeout(timeout);
-        $('pendingModal').classList.add('hidden');
-        state.pendingOutgoingConn = null;
-        saveRecent(targetId, data.targetName, data.targetDeviceType);
-        startViewerSession(conn, targetId, data.targetName, data.permissions);
-        return;
-      }
-      if (data.type === 'connect-rejected') {
-        clearTimeout(timeout);
-        $('pendingModal').classList.add('hidden');
-        state.pendingOutgoingConn = null;
-        try { conn.close(); } catch {}
-        toast(data.reason || 'Connection declined by remote device.', 'error');
-        return;
-      }
-      if (state.inSession && state.dataConn === conn) {
-        handleDataMessage(data);
-      }
-    });
-
-    conn.on('close', () => {
-      clearTimeout(timeout);
-      if (state.pendingOutgoingConn === conn) {
-        $('pendingModal').classList.add('hidden');
-        state.pendingOutgoingConn = null;
-      }
-      if (state.inSession && state.dataConn === conn) {
-        toast('Remote device ended the session.', 'info');
-        cleanupSession(false);
-      }
-    });
-
-    conn.on('error', () => {
-      clearTimeout(timeout);
+    if (!sent) {
+      clearTimeout(timer);
+      state.pendingOutgoing = null;
       $('pendingModal').classList.add('hidden');
-      state.pendingOutgoingConn = null;
-      toast('Could not connect to remote device.', 'error');
-    });
+      toast('Failed to send connection request. Check network.', 'error');
+    }
   }
 
-  // ===== Incoming Request Handling (Host) =====
-  async function handleIncomingRequest(conn, req) {
-    if (state.inSession) {
-      conn.send({ type: 'connect-rejected', reason: 'Remote device is busy in another session.' });
-      setTimeout(() => { try { conn.close(); } catch {} }, 300);
-      return;
-    }
+  // ===== Incoming Signaling Message Router =====
+  async function handleSignalingMessage(msg) {
+    switch (msg.type) {
+      case 'connect-request': {
+        if (state.inSession) {
+          SignalingClient.sendTo(msg.fromId, {
+            type: 'connect-rejected',
+            sessionId: msg.sessionId,
+            reason: 'Remote device is busy in another session.'
+          });
+          return;
+        }
 
-    // Check unattended password auto-accept
-    if (state.unattendedEnabled && state.unattendedHash && req.passwordHash) {
-      if (req.passwordHash === state.unattendedHash) {
-        const permissions = { control: true, audio: true, fileTransfer: true, chat: true };
-        conn.send({
-          type: 'connect-accepted',
-          targetName: state.deviceName,
-          targetDeviceType: state.deviceType,
-          permissions
+        // Unattended password auto-accept
+        if (state.unattendedEnabled && state.unattendedHash && msg.passwordHash) {
+          if (msg.passwordHash === state.unattendedHash) {
+            const permissions = { control: true, audio: true, fileTransfer: true, chat: true };
+            await SignalingClient.sendTo(msg.fromId, {
+              type: 'connect-accepted',
+              sessionId: msg.sessionId,
+              targetName: state.deviceName,
+              targetDeviceType: state.deviceType,
+              isNativeAndroid: isAndroidApp,
+              permissions
+            });
+            saveRecent(msg.fromId, msg.fromName, msg.fromDeviceType);
+            toast(`Unattended session started by ${msg.fromName}`, 'info');
+            await startHostSession(msg.fromId, msg.fromName, msg.sessionId, state.shareMode, permissions);
+          } else {
+            SignalingClient.sendTo(msg.fromId, {
+              type: 'connect-rejected',
+              sessionId: msg.sessionId,
+              reason: 'Incorrect unattended access password.'
+            });
+          }
+          return;
+        }
+
+        state.pendingIncoming = msg;
+        $('incomingName').textContent = msg.fromName || 'Remote Device';
+        $('incomingId').textContent = formatId(msg.fromId);
+        $('incomingShareMode').value = state.shareMode;
+        $('incomingModal').classList.remove('hidden');
+        if (navigator.vibrate) navigator.vibrate([180, 100, 180]);
+        break;
+      }
+
+      case 'connect-cancelled': {
+        if (state.pendingIncoming && state.pendingIncoming.sessionId === msg.sessionId) {
+          $('incomingModal').classList.add('hidden');
+          state.pendingIncoming = null;
+          toast('Caller cancelled the request.', 'info');
+        }
+        break;
+      }
+
+      case 'connect-accepted': {
+        if (!state.pendingOutgoing || state.pendingOutgoing.sessionId !== msg.sessionId) return;
+        clearTimeout(state.pendingOutgoing.timer);
+        state.pendingOutgoing = null;
+        $('pendingModal').classList.add('hidden');
+        saveRecent(msg.fromId, msg.targetName, msg.targetDeviceType);
+        await startViewerSession(
+          msg.fromId,
+          msg.targetName,
+          msg.sessionId,
+          msg.permissions,
+          Boolean(msg.isNativeAndroid)
+        );
+        break;
+      }
+
+      case 'connect-rejected': {
+        if (state.pendingOutgoing && state.pendingOutgoing.sessionId === msg.sessionId) {
+          clearTimeout(state.pendingOutgoing.timer);
+          state.pendingOutgoing = null;
+          $('pendingModal').classList.add('hidden');
+          toast(msg.reason || 'Connection declined by remote device.', 'error');
+        }
+        break;
+      }
+
+      case 'rtc-offer': {
+        if (!state.inSession || state.role !== 'viewer' || !state.pc || msg.sessionId !== state.sessionId) return;
+        await state.pc.setRemoteDescription(new RTCSessionDescription(msg.offer));
+        await flushPendingIce();
+        const answer = await state.pc.createAnswer();
+        await state.pc.setLocalDescription(answer);
+        SignalingClient.sendTo(msg.fromId, {
+          type: 'rtc-answer',
+          sessionId: state.sessionId,
+          answer
         });
-        saveRecent(req.fromId, req.fromName, req.fromDeviceType);
-        toast(`Unattended session started by ${req.fromName}`, 'info');
-        await startHostSession(conn, req.fromId, req.fromName, state.shareMode, permissions);
-        return;
-      } else {
-        conn.send({ type: 'connect-rejected', reason: 'Incorrect unattended access password.' });
-        setTimeout(() => { try { conn.close(); } catch {} }, 300);
-        return;
+        break;
+      }
+
+      case 'rtc-answer': {
+        if (!state.inSession || state.role !== 'host' || !state.pc || msg.sessionId !== state.sessionId) return;
+        await state.pc.setRemoteDescription(new RTCSessionDescription(msg.answer));
+        await flushPendingIce();
+        break;
+      }
+
+      case 'rtc-ice': {
+        if (!state.inSession || !state.pc || msg.sessionId !== state.sessionId || !msg.candidate) return;
+        if (state.pc.remoteDescription) {
+          try { await state.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch {}
+        } else {
+          state.pendingIce.push(msg.candidate);
+        }
+        break;
+      }
+
+      case 'session-ended': {
+        if (state.inSession && (!msg.sessionId || msg.sessionId === state.sessionId)) {
+          toast(msg.reason || 'Remote device ended the session.', 'info');
+          cleanupSession(false);
+        }
+        break;
       }
     }
-
-    // Show Accept / Decline Modal
-    state.pendingIncoming = { conn, ...req };
-    $('incomingName').textContent = req.fromName || 'Remote Device';
-    $('incomingId').textContent = formatId(req.fromId);
-    $('incomingShareMode').value = state.shareMode;
-    $('incomingModal').classList.remove('hidden');
-    if (navigator.vibrate) navigator.vibrate([180, 100, 180]);
   }
 
-  // ===== Media Capture (Screen / Camera / Interactive Board) =====
+  async function flushPendingIce() {
+    while (state.pendingIce.length && state.pc && state.pc.remoteDescription) {
+      const c = state.pendingIce.shift();
+      try { await state.pc.addIceCandidate(new RTCIceCandidate(c)); } catch {}
+    }
+  }
+
+  // ===== Media Capture (Native Android / Browser Screen / Camera / Board) =====
   function getVideoConstraints() {
     if (state.quality === 'hd') return { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
     if (state.quality === 'mobile') return { width: { ideal: 854 }, height: { ideal: 480 }, frameRate: { ideal: 20 } };
@@ -472,6 +710,18 @@
   async function acquireMediaStream(mode) {
     const vc = getVideoConstraints();
     if (mode === 'screen') {
+      if (isAndroidApp && window.AndroidBridge?.startScreenCapture) {
+        const canvas = $('nativeScreenCanvas');
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#0F1117';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#F3F5F9';
+        ctx.font = 'bold 26px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Starting Android Screen Share...', canvas.width / 2, canvas.height / 2);
+        window.AndroidBridge.startScreenCapture();
+        return { stream: canvas.captureStream(15), actualMode: 'screen' };
+      }
       if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
         try {
           const stream = await navigator.mediaDevices.getDisplayMedia({
@@ -484,7 +734,7 @@
           return { stream: initBoardCanvas(), actualMode: 'board' };
         }
       } else {
-        toast('This mobile browser restricts OS screen capture. Using Rear Camera / Live Board!', 'info', 4500);
+        toast('Mobile browsers require the DeskLink Android APK for full OS screen capture. Using Camera/Board.', 'info', 4500);
         try {
           const stream = await navigator.mediaDevices.getUserMedia({
             video: { ...vc, facingMode: { ideal: 'environment' } },
@@ -521,22 +771,100 @@
     return 'Photo / Board';
   }
 
-  // ===== Session Lifecycle =====
+  // ===== Native WebRTC PeerConnection & DataChannel =====
+  function createPeerConnection(targetId, sessionId) {
+    const pc = new RTCPeerConnection(ICE_CONFIG);
+    state.pendingIce = [];
+
+    pc.onicecandidate = (e) => {
+      if (e.candidate) {
+        SignalingClient.sendTo(targetId, {
+          type: 'rtc-ice',
+          sessionId,
+          candidate: e.candidate
+        });
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      const st = pc.connectionState;
+      if (st === 'connected') {
+        $('stageOverlay').classList.add('hidden');
+        SignalingClient.isFastPolling = false;
+        toast('Encrypted P2P connection active!', 'success', 2200);
+      } else if (st === 'failed') {
+        $('sessionStats').textContent = 'Connection failed — retry';
+        toast('P2P connection failed (strict firewall/NAT).', 'error', 3500);
+      } else if (st === 'disconnected') {
+        $('sessionStats').textContent = 'Reconnecting P2P...';
+      }
+    };
+
+    pc.ontrack = (e) => {
+      const video = $('remoteVideo');
+      const stream = e.streams[0] || new MediaStream([e.track]);
+      if (video.srcObject !== stream) {
+        video.srcObject = stream;
+        video.muted = !state.audioEnabled;
+        video.play().catch(() => {});
+        $('stageOverlay').classList.add('hidden');
+        resizeOverlayCanvas();
+      }
+    };
+
+    pc.ondatachannel = (e) => {
+      setupDataChannel(e.channel);
+    };
+
+    return pc;
+  }
+
+  function setupDataChannel(dc) {
+    state.dc = dc;
+    dc.binaryType = 'arraybuffer';
+
+    dc.onopen = () => {
+      const sys = document.createElement('div');
+      sys.className = 'chat-system';
+      sys.textContent = 'Encrypted DataChannel connected.';
+      $('chatMessages').appendChild(sys);
+    };
+
+    dc.onmessage = (e) => {
+      if (typeof e.data === 'string') {
+        let msg;
+        try { msg = JSON.parse(e.data); } catch { return; }
+        handleDataMessage(msg);
+      } else if (e.data instanceof ArrayBuffer) {
+        handleIncomingFileChunk(e.data);
+      }
+    };
+
+    dc.onclose = () => {
+      if (state.inSession) {
+        toast('Session closed.', 'info');
+        cleanupSession(false);
+      }
+    };
+  }
+
   function dcSend(obj) {
-    if (state.dataConn && state.dataConn.open) {
-      state.dataConn.send(obj);
+    if (state.dc && state.dc.readyState === 'open') {
+      state.dc.send(JSON.stringify(obj));
     }
   }
 
-  async function startHostSession(conn, callerId, callerName, chosenMode, permissions) {
+  async function startHostSession(callerId, callerName, sessionId, chosenMode, permissions) {
     state.inSession = true;
     state.role = 'host';
     state.peerId = callerId;
     state.peerName = callerName;
-    state.dataConn = conn;
+    state.sessionId = sessionId;
+    state.peerIsNativeAndroid = false;
     state.permissions = permissions;
 
     enterSessionUI('SHARING', callerName);
+    $('remoteNavBar').classList.add('hidden');
 
     const { stream, actualMode } = await acquireMediaStream(chosenMode);
     state.localStream = stream;
@@ -559,42 +887,56 @@
       };
     }
 
-    // Call the Viewer with our media stream
-    const call = state.peer.call(conn.peer, stream);
-    state.mediaCall = call;
-    call.on('close', () => {
-      if (state.inSession) {
-        cleanupSession(false);
-      }
+    const pc = createPeerConnection(callerId, sessionId);
+    state.pc = pc;
+    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+
+    const dc = pc.createDataChannel('desklink-data', { ordered: true });
+    setupDataChannel(dc);
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await SignalingClient.sendTo(callerId, {
+      type: 'rtc-offer',
+      sessionId,
+      offer
     });
 
     startStatsPolling();
   }
 
-  function startViewerSession(conn, targetId, targetName, permissions) {
+  async function startViewerSession(targetId, targetName, sessionId, permissions, peerIsNativeAndroid = false) {
     state.inSession = true;
     state.role = 'viewer';
     state.peerId = targetId;
     state.peerName = targetName;
-    state.dataConn = conn;
+    state.sessionId = sessionId;
+    state.peerIsNativeAndroid = peerIsNativeAndroid;
     state.permissions = permissions || { control: true, audio: true, fileTransfer: true, chat: true };
 
     enterSessionUI('VIEWING', targetName);
     $('hostBanner').classList.add('hidden');
     $('hostBoardBar').classList.add('hidden');
+    $('remoteNavBar').classList.toggle('hidden', !peerIsNativeAndroid);
+
+    state.pc = createPeerConnection(targetId, sessionId);
+    startStatsPolling();
   }
 
   async function switchHostSource() {
-    if (state.role !== 'host' || !state.mediaCall) return;
+    if (state.role !== 'host' || !state.pc) return;
+    if (isAndroidApp && state.currentSourceMode === 'screen' && window.AndroidBridge?.stopScreenCapture) {
+      try { window.AndroidBridge.stopScreenCapture(); } catch {}
+    }
+
     const order = ['screen', 'camera-rear', 'camera-front', 'board'];
     const nextMode = order[(order.indexOf(state.currentSourceMode) + 1) % order.length];
 
     const { stream, actualMode } = await acquireMediaStream(nextMode);
     const newVideoTrack = stream.getVideoTracks()[0];
-    const pc = state.mediaCall.peerConnection;
-    if (pc && newVideoTrack) {
-      const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
-      if (sender) await sender.replaceTrack(newVideoTrack);
+    const sender = state.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+    if (sender && newVideoTrack) {
+      await sender.replaceTrack(newVideoTrack);
     }
 
     if (state.localStream) {
@@ -629,19 +971,28 @@
   }
 
   function cleanupSession(notifyPeer = true) {
-    if (notifyPeer && state.dataConn && state.dataConn.open) {
-      try { state.dataConn.send({ type: 'session-ended' }); } catch {}
+    if (notifyPeer && state.peerId) {
+      SignalingClient.sendTo(state.peerId, {
+        type: 'session-ended',
+        sessionId: state.sessionId,
+        reason: 'Remote device ended the session.'
+      });
     }
+    SignalingClient.isFastPolling = false;
     clearInterval(state.statsTimer);
     state.statsTimer = null;
 
-    if (state.mediaCall) {
-      try { state.mediaCall.close(); } catch {}
-      state.mediaCall = null;
+    if (isAndroidApp && window.AndroidBridge?.stopScreenCapture) {
+      try { window.AndroidBridge.stopScreenCapture(); } catch {}
     }
-    if (state.dataConn) {
-      try { state.dataConn.close(); } catch {}
-      state.dataConn = null;
+
+    if (state.dc) {
+      try { state.dc.close(); } catch {}
+      state.dc = null;
+    }
+    if (state.pc) {
+      try { state.pc.close(); } catch {}
+      state.pc = null;
     }
     if (state.localStream) {
       state.localStream.getTracks().forEach((t) => t.stop());
@@ -651,6 +1002,7 @@
     $('remoteVideo').srcObject = null;
     clearOverlayCanvas();
     $('remotePointer').classList.add('hidden');
+    $('remoteNavBar').classList.add('hidden');
     $('chatDrawer').classList.add('hidden');
     $('sessionView').classList.add('hidden');
     $('mainTopbar').classList.remove('hidden');
@@ -659,6 +1011,9 @@
     state.inSession = false;
     state.role = null;
     state.peerId = null;
+    state.sessionId = null;
+    state.peerIsNativeAndroid = false;
+    state.pendingIce = [];
     state.rxFile = null;
   }
 
@@ -666,10 +1021,9 @@
   function startStatsPolling() {
     clearInterval(state.statsTimer);
     state.statsTimer = setInterval(async () => {
-      const pc = state.mediaCall?.peerConnection;
-      if (!pc) return;
+      if (!state.pc) return;
       try {
-        const stats = await pc.getStats();
+        const stats = await state.pc.getStats();
         let fps = 0, w = 0, h = 0, rttMs = null;
         stats.forEach((report) => {
           if ((report.type === 'inbound-rtp' || report.type === 'outbound-rtp') && report.kind === 'video') {
@@ -691,7 +1045,7 @@
     }, 2000);
   }
 
-  // ===== Interactive Overlay (Remote Pointer, Ripples, Drawing) =====
+  // ===== Interactive Overlay (Remote Pointer, Tap/Swipe Control, Drawing) =====
   const overlayCanvas = $('overlayCanvas');
   const overlayCtx = overlayCanvas.getContext('2d');
 
@@ -778,6 +1132,8 @@
     const pt = clientToNorm(e.clientX, e.clientY);
 
     if (state.activeTool === 'pointer') {
+      state.pointerStartPt = pt;
+      state.pointerStartTime = Date.now();
       spawnTapRipple(pt.x, pt.y);
       showRemotePointer(pt.x, pt.y);
       dcSend({ type: 'pointer-tap', x: pt.x, y: pt.y });
@@ -807,25 +1163,54 @@
     }
   });
 
-  overlayCanvas.addEventListener('pointerup', () => {
+  overlayCanvas.addEventListener('pointerup', (e) => {
+    if (state.inSession && state.activeTool === 'pointer' && state.role === 'viewer' && state.pointerStartPt) {
+      const endPt = clientToNorm(e.clientX, e.clientY);
+      const dist = Math.hypot(endPt.x - state.pointerStartPt.x, endPt.y - state.pointerStartPt.y);
+      const dur = Math.max(80, Math.min(800, Date.now() - state.pointerStartTime));
+      if (dist < 0.025) {
+        dcSend({ type: 'remote-tap', x: endPt.x, y: endPt.y });
+      } else {
+        dcSend({
+          type: 'remote-swipe',
+          x1: state.pointerStartPt.x,
+          y1: state.pointerStartPt.y,
+          x2: endPt.x,
+          y2: endPt.y,
+          durationMs: dur
+        });
+      }
+    }
+    state.pointerStartPt = null;
     state.isDrawing = false;
     state.lastNormPt = null;
   });
 
-  // ===== DataChannel Messages (Pointer, Draw, Chat, Clipboard, File Transfer) =====
+  // ===== DataChannel Messages (Pointer, Control, Draw, Chat, Clipboard, Files) =====
   function handleDataMessage(msg) {
     if (!msg || typeof msg !== 'object') return;
     switch (msg.type) {
-      case 'session-ended':
-        toast('Remote device ended the session.', 'info');
-        cleanupSession(false);
-        break;
       case 'pointer-move':
         showRemotePointer(msg.x, msg.y);
         break;
       case 'pointer-tap':
         showRemotePointer(msg.x, msg.y);
         spawnTapRipple(msg.x, msg.y);
+        break;
+      case 'remote-tap':
+        if (state.role === 'host' && state.permissions.control && isAndroidApp) {
+          window.AndroidBridge?.tap(msg.x, msg.y);
+        }
+        break;
+      case 'remote-swipe':
+        if (state.role === 'host' && state.permissions.control && isAndroidApp) {
+          window.AndroidBridge?.swipe(msg.x1, msg.y1, msg.x2, msg.y2, msg.durationMs || 250);
+        }
+        break;
+      case 'remote-action':
+        if (state.role === 'host' && state.permissions.control && isAndroidApp) {
+          window.AndroidBridge?.performAction(msg.action);
+        }
         break;
       case 'draw-seg':
         drawSegment(msg.x1, msg.y1, msg.x2, msg.y2, '#FACC15');
@@ -858,15 +1243,6 @@
         };
         showFileProgress(`Receiving ${msg.name}...`, 0);
         break;
-      case 'file-chunk':
-        if (state.rxFile && msg.data) {
-          const u8 = new Uint8Array(msg.data);
-          state.rxFile.chunks.push(u8);
-          state.rxFile.received += u8.byteLength;
-          const pct = state.rxFile.size ? Math.min(100, Math.round((state.rxFile.received / state.rxFile.size) * 100)) : 100;
-          showFileProgress(`Receiving ${state.rxFile.name} (${pct}%)`, pct);
-        }
-        break;
       case 'file-end':
         if (state.rxFile) {
           const blob = new Blob(state.rxFile.chunks, { type: state.rxFile.mime });
@@ -884,24 +1260,35 @@
     }
   }
 
+  function handleIncomingFileChunk(buf) {
+    if (!state.rxFile) return;
+    state.rxFile.chunks.push(buf);
+    state.rxFile.received += buf.byteLength;
+    const pct = state.rxFile.size ? Math.min(100, Math.round((state.rxFile.received / state.rxFile.size) * 100)) : 100;
+    showFileProgress(`Receiving ${state.rxFile.name} (${pct}%)`, pct);
+  }
+
   async function sendFileOverDataChannel(file) {
-    if (!state.dataConn || !state.dataConn.open) {
+    if (!state.dc || state.dc.readyState !== 'open') {
       toast('Wait for P2P connection before sending files.', 'error');
       return;
     }
-    const CHUNK_SIZE = 32768;
+    const CHUNK_SIZE = 16384;
     dcSend({ type: 'file-meta', name: file.name, size: file.size, mime: file.type });
     showFileProgress(`Sending ${file.name} (0%)`, 0);
 
     const buffer = await file.arrayBuffer();
     let offset = 0;
     while (offset < buffer.byteLength) {
+      if (state.dc.bufferedAmount > 1024 * 1024) {
+        await new Promise((r) => setTimeout(r, 30));
+        continue;
+      }
       const slice = buffer.slice(offset, offset + CHUNK_SIZE);
-      dcSend({ type: 'file-chunk', data: slice });
+      state.dc.send(slice);
       offset += slice.byteLength;
       const pct = Math.min(100, Math.round((offset / buffer.byteLength) * 100));
       showFileProgress(`Sending ${file.name} (${pct}%)`, pct);
-      await new Promise((r) => setTimeout(r, 12));
     }
 
     dcSend({ type: 'file-end' });
@@ -956,8 +1343,26 @@
     $('myDeviceNameChip').textContent = state.deviceName;
     $('myAddressId').textContent = formatId(state.myId);
 
-    const canScreen = Boolean(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
-    $('screenSupportBadge').textContent = canScreen ? 'Screen + Cam Ready' : 'Mobile Cam + Board Ready';
+    // Hide install banner if already installed as PWA or native Android APK
+    if (isAndroidApp || isStandalone) {
+      $('installBanner').classList.add('hidden');
+    }
+
+    // Native Android remote control accessibility banner
+    if (isAndroidApp) {
+      refreshAndroidControlBanner();
+      window.addEventListener('focus', refreshAndroidControlBanner);
+      document.addEventListener('visibilitychange', refreshAndroidControlBanner);
+      $('btnEnableRemoteControl').onclick = () => {
+        try { window.AndroidBridge.openAccessibilitySettings(); } catch {}
+      };
+    }
+
+    const canScreen = isAndroidApp || Boolean(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+    const screenBadge = $('screenSupportBadge');
+    if (screenBadge) {
+      screenBadge.textContent = canScreen ? 'Screen + Cam Ready' : 'Mobile Cam + Board Ready';
+    }
 
     const tiles = document.querySelectorAll('.mode-tile');
     tiles.forEach((tile) => {
@@ -973,8 +1378,16 @@
       };
     });
 
-    $('btnInstallApp').onclick = triggerInstall;
-    $('btnBannerInstall').onclick = triggerInstall;
+    // Download / Install Modal
+    const openDownloadModal = () => $('downloadModal').classList.remove('hidden');
+    $('btnInstallApp').onclick = openDownloadModal;
+    $('btnBannerInstall').onclick = openDownloadModal;
+    $('btnCloseDownload').onclick = () => $('downloadModal').classList.add('hidden');
+    $('btnDownloadPwa').onclick = triggerPwaInstall;
+    $('btnDownloadShowQr').onclick = () => {
+      $('downloadModal').classList.add('hidden');
+      $('btnOpenQr').click();
+    };
 
     $('btnCopyId').onclick = async () => {
       try {
@@ -986,7 +1399,8 @@
     };
 
     $('btnShareLink').onclick = async () => {
-      const shareUrl = `${location.origin}/?connect=${state.myId}`;
+      const origin = isAndroidApp ? 'https://anydesk-theta.vercel.app' : location.origin;
+      const shareUrl = `${origin}/?connect=${state.myId}`;
       if (navigator.share) {
         try {
           await navigator.share({
@@ -1018,10 +1432,13 @@
       initiateConnection($('remoteIdInput').value);
     };
 
-    $('btnRefreshStatus').onclick = () => {
-      renderRecents();
-      toast('Recent list refreshed', 'info', 1400);
-    };
+    const btnRefresh = $('btnRefreshStatus');
+    if (btnRefresh) {
+      btnRefresh.onclick = () => {
+        renderRecents();
+        toast('Recent list refreshed', 'info', 1400);
+      };
+    }
 
     // Incoming modal actions
     $('btnAcceptIncoming').onclick = async () => {
@@ -1038,15 +1455,17 @@
         audio: true
       };
 
-      req.conn.send({
+      await SignalingClient.sendTo(req.fromId, {
         type: 'connect-accepted',
+        sessionId: req.sessionId,
         targetName: state.deviceName,
         targetDeviceType: state.deviceType,
+        isNativeAndroid: isAndroidApp,
         permissions
       });
 
       saveRecent(req.fromId, req.fromName, req.fromDeviceType);
-      await startHostSession(req.conn, req.fromId, req.fromName, chosenMode, permissions);
+      await startHostSession(req.fromId, req.fromName, req.sessionId, chosenMode, permissions);
     };
 
     $('btnRejectIncoming').onclick = () => {
@@ -1054,18 +1473,31 @@
       $('incomingModal').classList.add('hidden');
       state.pendingIncoming = null;
       if (req) {
-        req.conn.send({ type: 'connect-rejected', reason: 'Connection declined by user.' });
-        setTimeout(() => { try { req.conn.close(); } catch {} }, 300);
+        SignalingClient.sendTo(req.fromId, {
+          type: 'connect-rejected',
+          sessionId: req.sessionId,
+          reason: 'Connection declined by user.'
+        });
       }
     };
 
     $('btnCancelPending').onclick = () => {
       $('pendingModal').classList.add('hidden');
-      if (state.pendingOutgoingConn) {
-        try { state.pendingOutgoingConn.close(); } catch {}
-        state.pendingOutgoingConn = null;
+      if (state.pendingOutgoing) {
+        clearTimeout(state.pendingOutgoing.timer);
+        SignalingClient.sendTo(state.pendingOutgoing.targetId, {
+          type: 'connect-cancelled',
+          sessionId: state.pendingOutgoing.sessionId
+        });
+        state.pendingOutgoing = null;
+        SignalingClient.isFastPolling = false;
       }
     };
+
+    // Remote Android Navigation Buttons
+    $('btnRemoteBack').onclick = () => dcSend({ type: 'remote-action', action: 'back' });
+    $('btnRemoteHome').onclick = () => dcSend({ type: 'remote-action', action: 'home' });
+    $('btnRemoteRecents').onclick = () => dcSend({ type: 'remote-action', action: 'recents' });
 
     // Session toolbar controls
     $('toolPointer').onclick = () => {
@@ -1172,11 +1604,12 @@
       toast('Text sent to remote device!', 'success', 2000);
     };
 
-    // Mobile QR Modal (uses /api/info locally, or direct URL QR on Vercel)
     $('btnOpenQr').onclick = async () => {
       $('qrModal').classList.remove('hidden');
-      const fallbackUrl = `${location.origin}/?connect=${state.myId}`;
+      const origin = isAndroidApp ? 'https://anydesk-theta.vercel.app' : location.origin;
+      const fallbackUrl = `${origin}/?connect=${state.myId}`;
       try {
+        if (isAndroidApp) throw new Error('apk');
         const res = await fetch('/api/info');
         if (!res.ok) throw new Error('static');
         const info = await res.json();
@@ -1197,7 +1630,6 @@
       } catch {}
     };
 
-    // Settings Modal
     $('btnOpenSettings').onclick = () => {
       $('settingsDeviceName').value = state.deviceName;
       $('settingsQuality').value = state.quality;
@@ -1245,7 +1677,8 @@
   }
 
   // ===== Boot =====
+  SignalingClient.onMessage(handleSignalingMessage);
   bindEvents();
   renderRecents();
-  initPeer();
+  SignalingClient.start();
 })();

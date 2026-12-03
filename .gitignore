@@ -2,3 +2,8 @@ node_modules/
 .certs/
 .DS_Store
 *.log
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/app/src/main/assets/
+*.apk

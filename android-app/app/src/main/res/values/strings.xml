@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DeskLink</string>
+    <string name="accessibility_service_label">DeskLink Remote Control</string>
+    <string name="accessibility_service_description">Allows DeskLink to perform remote taps, swipes, and Back/Home navigation when you accept an incoming remote support session.</string>
+</resources>

@@ -883,6 +883,93 @@ html, body {
 .toast.error { border-color: rgba(239, 68, 68, 0.6); background: #2c1417; }
 .toast.success { border-color: rgba(34, 197, 94, 0.6); background: #102819; }
 
+/* Mobile Download Modal & Android Remote Controls */
+.download-modal-card {
+  max-height: 90vh;
+  overflow-y: auto;
+  text-align: left;
+}
+
+.download-option {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.download-option-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.download-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+}
+
+.download-badge.recommended {
+  background: var(--primary-soft);
+  color: #ff8b85;
+}
+
+.download-option a.btn {
+  text-decoration: none;
+}
+
+.ios-steps {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.android-control-banner {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.2), rgba(245, 158, 11, 0.06));
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.remote-nav-bar {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(15, 17, 23, 0.88);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(10px);
+  z-index: 7;
+}
+
+.nav-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.nav-pill-btn:active { transform: scale(0.95); }
+
 @media (max-width: 420px) {
   .my-id { font-size: 27px; }
   .btn-label { display: none; }
