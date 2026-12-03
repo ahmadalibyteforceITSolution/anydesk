@@ -34,7 +34,7 @@ class ScreenCaptureService : Service() {
         private const val CHANNEL_ID = "desklink_capture"
         private const val NOTIFICATION_ID = 1001
         private const val MAX_WIDTH = 540
-        private const val FRAME_INTERVAL_MS = 80L
+        private const val FRAME_INTERVAL_MS = 100L
 
         @Volatile
         var onFrameReady: ((String) -> Unit)? = null

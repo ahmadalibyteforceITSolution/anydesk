@@ -113,6 +113,9 @@
     dcFallbackCheckTimer: null,
     relayFrameTimer: null,
     relayFallbackCheckTimer: null,
+    relayStreamingActive: false,
+    lastRelaySentAt: 0,
+    lastNativeDataUrl: null,
     pendingIncoming: null, // { fromId, fromName, fromDeviceType, sessionId }
     pendingOutgoing: null, // { targetId, sessionId, timer }
 
@@ -581,6 +584,13 @@
   // ===== Native Android Screen Capture & Accessibility Bridge =====
   window.onNativeScreenFrame = (dataUrl) => {
     state.lastNativeDataUrl = dataUrl;
+    if (state.inSession && state.role === 'host' && state.relayStreamingActive) {
+      const now = Date.now();
+      if (now - state.lastRelaySentAt >= 200) {
+        state.lastRelaySentAt = now;
+        publishRelayFrame(dataUrl);
+      }
+    }
     const canvas = $('nativeScreenCanvas');
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -869,8 +879,13 @@
       }
 
       case 'pointer-tap':
+      case 'remote-tap':
+      case 'remote-swipe':
+      case 'remote-action':
       case 'draw-seg':
-      case 'draw-clear': {
+      case 'draw-clear':
+      case 'chat':
+      case 'clipboard-text': {
         if (state.inSession && msg.sessionId === state.sessionId) {
           handleDataMessage(msg);
         }
@@ -1078,8 +1093,26 @@
     }, 3200);
   }
 
+  function publishRelayFrame(dataUrl) {
+    if (!dataUrl || !state.peerId) return;
+    if (SignalingClient.mqttClient && SignalingClient.mqttConnected) {
+      SignalingClient.mqttClient.publish(
+        SignalingClient.mqttPrefix + sanitizeId(state.peerId),
+        JSON.stringify({
+          type: 'relay-frame',
+          sessionId: state.sessionId,
+          dataUrl,
+          fromId: state.myId,
+          _mid: Math.random().toString(36).slice(2, 10)
+        }),
+        { qos: 0 }
+      );
+    }
+  }
+
   function startRelayFrameHost() {
     stopRelayFrameHost();
+    state.relayStreamingActive = true;
     const video = $('remoteVideo');
     const c = document.createElement('canvas');
     const ctx = c.getContext('2d');
@@ -1088,25 +1121,15 @@
         stopRelayFrameHost();
         return;
       }
+      // Native Android pushes frames directly inside onNativeScreenFrame without timer throttling
+      if (isAndroidApp && state.currentSourceMode === 'screen') return;
       const dataUrl = captureHostFrameDataUrl(video, c, ctx, 640, 0.48);
-      if (!dataUrl) return;
-      if (SignalingClient.mqttClient && SignalingClient.mqttConnected) {
-        SignalingClient.mqttClient.publish(
-          SignalingClient.mqttPrefix + sanitizeId(state.peerId),
-          JSON.stringify({
-            type: 'relay-frame',
-            sessionId: state.sessionId,
-            dataUrl,
-            fromId: state.myId,
-            _mid: Math.random().toString(36).slice(2, 10)
-          }),
-          { qos: 0 }
-        );
-      }
-    }, 320);
+      if (dataUrl) publishRelayFrame(dataUrl);
+    }, 250);
   }
 
   function stopRelayFrameHost() {
+    state.relayStreamingActive = false;
     if (state.relayFrameTimer) {
       clearInterval(state.relayFrameTimer);
       state.relayFrameTimer = null;
@@ -1121,14 +1144,14 @@
       const img = $('remoteFallbackImg');
       const hasImg = img && !img.classList.contains('hidden');
       if (!video.videoWidth && !hasImg && state.peerId) {
-        $('stageOverlayText').textContent = 'Direct P2P slow/blocked — switching to Relay Stream...';
+        $('stageOverlayText').textContent = 'Switching to Mobile Data / Relay Stream...';
         SignalingClient.sendTo(state.peerId, {
           type: 'need-relay-frames',
           sessionId: state.sessionId,
           active: true
         });
       }
-    }, 6500);
+    }, 4000);
   }
 
   // ===== Native WebRTC PeerConnection & DataChannel =====
@@ -1255,8 +1278,14 @@
   function dcSend(obj) {
     if (state.dc && state.dc.readyState === 'open') {
       state.dc.send(JSON.stringify(obj));
-    } else if (state.inSession && state.peerId && (obj.type === 'pointer-tap' || obj.type === 'draw-seg' || obj.type === 'draw-clear')) {
-      SignalingClient.sendTo(state.peerId, { ...obj, sessionId: state.sessionId });
+    } else if (state.inSession && state.peerId) {
+      const relayTypes = [
+        'pointer-tap', 'remote-tap', 'remote-swipe', 'remote-action',
+        'draw-seg', 'draw-clear', 'chat', 'clipboard-text'
+      ];
+      if (relayTypes.includes(obj.type)) {
+        SignalingClient.sendTo(state.peerId, { ...obj, sessionId: state.sessionId });
+      }
     }
   }
 
