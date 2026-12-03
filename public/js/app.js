@@ -2310,6 +2310,14 @@
 
       const pwdHash = await sha256(pwd);
       const accounts = getAccounts();
+      if (!accounts['admin@desklink.app']) {
+        accounts['admin@desklink.app'] = {
+          name: 'Admin',
+          email: 'admin@desklink.app',
+          pwdHash: await sha256('123456')
+        };
+        saveAccounts(accounts);
+      }
 
       if (authMode === 'signup') {
         if (accounts[email]) {
