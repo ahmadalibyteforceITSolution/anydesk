@@ -1,4 +1,4 @@
-const CACHE_NAME = 'desklink-v19';
+const CACHE_NAME = 'desklink-v20';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icons/icon.svg',

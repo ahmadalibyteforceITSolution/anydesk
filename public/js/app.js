@@ -568,7 +568,7 @@
 
   // ===== PWA Install & Service Worker =====
   if ('serviceWorker' in navigator && !isAndroidApp) {
-    navigator.serviceWorker.register('/sw.js?v=19').then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=20').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
@@ -804,6 +804,7 @@
               targetName: state.deviceName,
               targetDeviceType: state.deviceType,
               isNativeAndroid: isAndroidApp,
+              controlEnabled: isAndroidApp ? Boolean(window.AndroidBridge?.isAccessibilityEnabled?.()) : true,
               permissions
             });
             saveRecent(msg.fromId, msg.fromName, msg.fromDeviceType);
@@ -831,6 +832,7 @@
             targetName: state.deviceName,
             targetDeviceType: state.deviceType,
             isNativeAndroid: isAndroidApp,
+            controlEnabled: isAndroidApp ? Boolean(window.AndroidBridge?.isAccessibilityEnabled?.()) : true,
             permissions
           });
           saveRecent(msg.fromId, msg.fromName, msg.fromDeviceType);
@@ -870,6 +872,10 @@
           msg.permissions,
           Boolean(msg.isNativeAndroid)
         );
+        if (msg.isNativeAndroid && msg.controlEnabled === false) {
+          state.warnedControlDisabled = true;
+          toast('On the remote phone, tap "Enable" on Remote Touch Control so taps & clicks work inside apps.', 'info', 6000);
+        }
         break;
       }
 
@@ -895,6 +901,7 @@
         } else if (msg.isNativeAndroid && !state.peerIsNativeAndroid) {
           state.peerIsNativeAndroid = true;
           $('remoteNavBar').classList.remove('hidden');
+          resizeOverlayCanvas();
         }
         if (!state.inSession || state.role !== 'viewer' || !state.pc || msg.sessionId !== state.sessionId) return;
         $('stageOverlayText').textContent = 'Negotiating encrypted P2P media stream...';
@@ -953,8 +960,10 @@
           const video = $('remoteVideo');
           if (state.peerIsNativeAndroid || !video.videoWidth) {
             const img = $('remoteFallbackImg');
+            const wasHidden = img.classList.contains('hidden');
             img.src = msg.dataUrl;
             img.classList.remove('hidden');
+            if (wasHidden) img.onload = () => resizeOverlayCanvas();
             $('stageOverlay').classList.add('hidden');
             $('btnTapToPlay').classList.add('hidden');
             $('sessionStats').textContent = 'Relay Stream · Encrypted';
@@ -965,6 +974,7 @@
         break;
       }
 
+      case 'control-disabled':
       case 'pointer-tap':
       case 'remote-tap':
       case 'remote-swipe':
@@ -1410,7 +1420,7 @@
     }
     if (state.inSession && state.peerId) {
       const relayTypes = [
-        'pointer-tap', 'remote-tap', 'remote-swipe', 'remote-action',
+        'control-disabled', 'pointer-tap', 'remote-tap', 'remote-swipe', 'remote-action',
         'list-apps', 'apps-list', 'launch-app', 'app-launched', 'host-mode-note',
         'type-text', 'open-search',
         'file-meta', 'file-chunk-b64', 'file-end',
@@ -1507,6 +1517,7 @@
     $('hostBanner').classList.add('hidden');
     $('hostBoardBar').classList.add('hidden');
     $('remoteNavBar').classList.toggle('hidden', !peerIsNativeAndroid);
+    resizeOverlayCanvas();
 
     state.pc = createPeerConnection(targetId, sessionId);
     scheduleViewerRelayFallback();
@@ -1839,8 +1850,10 @@
           const video = $('remoteVideo');
           if (state.peerIsNativeAndroid || !video.videoWidth) {
             const img = $('remoteFallbackImg');
+            const wasHidden = img.classList.contains('hidden');
             img.src = msg.dataUrl;
             img.classList.remove('hidden');
+            if (wasHidden) img.onload = () => resizeOverlayCanvas();
             $('stageOverlay').classList.add('hidden');
             $('btnTapToPlay').classList.add('hidden');
           } else {
@@ -2238,6 +2251,7 @@
         targetName: state.deviceName,
         targetDeviceType: state.deviceType,
         isNativeAndroid: isAndroidApp,
+        controlEnabled: isAndroidApp ? Boolean(window.AndroidBridge?.isAccessibilityEnabled?.()) : true,
         permissions
       });
 
@@ -2344,12 +2358,15 @@
 
     $('btnScreenshot').onclick = () => {
       const video = $('remoteVideo');
-      if (!video.videoWidth) return toast('No video frame yet.', 'error');
+      const img = $('remoteFallbackImg');
+      const useImg = img && !img.classList.contains('hidden') && img.naturalWidth > 0;
+      const srcEl = useImg ? img : (video.videoWidth ? video : null);
+      if (!srcEl) return toast('No video frame yet.', 'error');
       const snap = document.createElement('canvas');
-      snap.width = video.videoWidth;
-      snap.height = video.videoHeight;
+      snap.width = useImg ? img.naturalWidth : video.videoWidth;
+      snap.height = useImg ? img.naturalHeight : video.videoHeight;
       const ctx = snap.getContext('2d');
-      ctx.drawImage(video, 0, 0, snap.width, snap.height);
+      ctx.drawImage(srcEl, 0, 0, snap.width, snap.height);
       const a = document.createElement('a');
       a.download = `desklink-snap-${Date.now()}.png`;
       a.href = snap.toDataURL('image/png');

@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
-  <link rel="stylesheet" href="/css/styles.css?v=19" />
+  <link rel="stylesheet" href="/css/styles.css?v=20" />
 </head>
 <body>
   <div id="app">
@@ -223,30 +223,30 @@
           <a class="btn btn-xs btn-primary" id="btnViewerGetApk" href="/DeskLink-Android.apk" download="DeskLink-Android.apk" style="text-decoration:none">Get APK</a>
           <button class="btn btn-xs btn-ghost" id="btnCloseViewerNotice" type="button">Dismiss</button>
         </div>
+      </div>
 
-        <!-- Remote Android System Nav Bar (shown to Viewer when connected to Android APK Host) -->
-        <div id="remoteNavBar" class="remote-nav-bar hidden">
-          <button class="nav-pill-btn" id="btnRemoteBack" title="Android Back">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-            <span>Back</span>
-          </button>
-          <button class="nav-pill-btn" id="btnRemoteHome" title="Android Home">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/></svg>
-            <span>Home</span>
-          </button>
-          <button class="nav-pill-btn" id="btnRemoteRecents" title="Android Recent Apps">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
-            <span>Recents</span>
-          </button>
-          <button class="nav-pill-btn" id="btnRemoteQuickSettings" title="Open Quick Settings / Mobile Data">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6"/></svg>
-            <span>Panel</span>
-          </button>
-          <button class="nav-pill-btn primary-pill" id="btnRemoteApps" title="Open Apps on Remote Phone">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-            <span>Apps</span>
-          </button>
-        </div>
+      <!-- Remote Android System Nav Bar (shown to Viewer when connected to Android APK Host) -->
+      <div id="remoteNavBar" class="remote-nav-bar hidden">
+        <button class="nav-pill-btn" id="btnRemoteBack" title="Android Back">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          <span>Back</span>
+        </button>
+        <button class="nav-pill-btn" id="btnRemoteHome" title="Android Home">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/></svg>
+          <span>Home</span>
+        </button>
+        <button class="nav-pill-btn" id="btnRemoteRecents" title="Android Recent Apps">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+          <span>Recents</span>
+        </button>
+        <button class="nav-pill-btn" id="btnRemoteQuickSettings" title="Open Quick Settings / Mobile Data">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6"/></svg>
+          <span>Panel</span>
+        </button>
+        <button class="nav-pill-btn primary-pill" id="btnRemoteApps" title="Open Apps on Remote Phone">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Apps</span>
+        </button>
       </div>
 
       <!-- Bottom Floating Control Bar -->
@@ -516,6 +516,6 @@
   <canvas id="nativeScreenCanvas" width="540" height="960" class="hidden"></canvas>
 
   <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
-  <script src="/js/app.js?v=19"></script>
+  <script src="/js/app.js?v=20"></script>
 </body>
 </html>

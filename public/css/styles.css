@@ -952,22 +952,17 @@ html, body {
 }
 
 .remote-nav-bar {
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
+  justify-content: safe center;
   flex-wrap: nowrap;
-  max-width: 96vw;
+  width: 100%;
   overflow-x: auto;
   gap: 6px;
   padding: 6px 8px;
-  border-radius: 999px;
-  background: rgba(15, 17, 23, 0.88);
-  border: 1px solid var(--border);
-  backdrop-filter: blur(10px);
-  z-index: 7;
+  background: rgba(15, 17, 23, 0.96);
+  border-top: 1px solid var(--border);
+  z-index: 6;
 }
 
 .nav-pill-btn {

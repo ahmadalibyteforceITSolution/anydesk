@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Path
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -52,6 +53,31 @@ class RemoteControlService : AccessibilityService() {
         return Pair(metrics.widthPixels.coerceAtLeast(1), metrics.heightPixels.coerceAtLeast(1))
     }
 
+    private fun findClickableNodeAt(node: AccessibilityNodeInfo?, x: Int, y: Int): AccessibilityNodeInfo? {
+        if (node == null || !node.isVisibleToUser) return null
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        if (!rect.contains(x, y)) return null
+        for (i in node.childCount - 1 downTo 0) {
+            val childHit = findClickableNodeAt(node.getChild(i), x, y)
+            if (childHit != null) return childHit
+        }
+        return if (node.isClickable) node else null
+    }
+
+    private fun fallbackNodeClick(x: Int, y: Int) {
+        try {
+            val root = rootInActiveWindow ?: return
+            var hit = findClickableNodeAt(root, x, y)
+            if (hit == null) {
+                var cur = root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+                while (cur != null && !cur.isClickable) cur = cur.parent
+                hit = cur
+            }
+            hit?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } catch (_: Exception) {}
+    }
+
     fun performTap(xNorm: Float, yNorm: Float) {
         mainHandler.post {
             val (w, h) = getScreenDimensions()
@@ -59,9 +85,16 @@ class RemoteControlService : AccessibilityService() {
             val y = (yNorm.coerceIn(0f, 1f) * h)
             val path = Path().apply { moveTo(x, y) }
             val gesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0L, 40L))
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 75L))
                 .build()
-            dispatchGesture(gesture, null, null)
+            val started = dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    fallbackNodeClick(x.toInt(), y.toInt())
+                }
+            }, null)
+            if (!started) {
+                fallbackNodeClick(x.toInt(), y.toInt())
+            }
         }
     }
 
