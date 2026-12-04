@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
-  <link rel="stylesheet" href="/css/styles.css?v=14" />
+  <link rel="stylesheet" href="/css/styles.css?v=15" />
 </head>
 <body>
   <div id="app">
@@ -90,15 +90,6 @@
 
     <!-- HOME DASHBOARD -->
     <main class="dashboard hidden" id="homeView">
-      <!-- Universal Mobile Download Banner -->
-      <div class="install-banner" id="installBanner">
-        <div class="install-banner-text">
-          <strong id="installBannerTitle">Get DeskLink Mobile App</strong>
-          <span id="installBannerDesc">Download Android APK (full screen control) or install instant Web App</span>
-        </div>
-        <button class="btn btn-primary btn-sm" id="btnBannerInstall">Download</button>
-      </div>
-
       <!-- Native Android Remote Control Permission Banner -->
       <div class="install-banner android-control-banner hidden" id="androidControlBanner">
         <div class="install-banner-text">
@@ -457,24 +448,15 @@
         <div class="download-option">
           <div class="download-option-head">
             <strong>Android App (.apk)</strong>
-            <span class="download-badge recommended">Required for All Apps</span>
+            <span class="download-badge recommended">System Mobile App</span>
           </div>
-          <p class="hint"><strong>Required on the phone being controlled</strong> to view the Home screen, open WhatsApp/Settings/all apps, and tap remotely.</p>
+          <p class="hint"><strong>Full system mobile app</strong> for Android — view Home screen, open WhatsApp/Settings/all apps, and control remotely.</p>
           <a id="btnDownloadApk" class="btn btn-primary" href="/DeskLink-Android.apk" download="DeskLink-Android.apk">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            Download Android APK (Direct)
+            Download Android APK
           </a>
           <a class="text-link" style="text-align:center;font-size:12px" href="https://github.com/ahmadalibyteforceITSolution/anydesk/releases/latest/download/DeskLink-Android.apk" target="_blank" rel="noopener">Mirror Download (GitHub Releases)</a>
           <p class="hint" style="font-size:11px">On Samsung/Infinix: Disable <em>Auto Blocker</em> (Settings &rarr; Security &amp; privacy), allow <em>Install unknown apps</em>, and if Play Protect asks tap <em>More details &rarr; Install anyway</em>.</p>
-        </div>
-
-        <div class="download-option">
-          <div class="download-option-head">
-            <strong>Web App (PWA — Viewer / Browser Only)</strong>
-            <span class="download-badge">View Other Phones</span>
-          </div>
-          <p class="hint">Great for viewing &amp; controlling another Android APK phone or sharing Desktop/Camera/Board. (Android browsers block sharing other apps without the APK.)</p>
-          <button type="button" id="btnDownloadPwa" class="btn btn-ghost">Install Web App Now</button>
         </div>
 
         <div class="download-option">
@@ -520,6 +502,6 @@
   <canvas id="nativeScreenCanvas" width="540" height="960" class="hidden"></canvas>
 
   <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
-  <script src="/js/app.js?v=14"></script>
+  <script src="/js/app.js?v=15"></script>
 </body>
 </html>

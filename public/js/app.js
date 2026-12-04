@@ -568,7 +568,7 @@
 
   // ===== PWA Install & Service Worker =====
   if ('serviceWorker' in navigator && !isAndroidApp) {
-    navigator.serviceWorker.register('/sw.js?v=14').then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=15').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
@@ -576,15 +576,11 @@
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     state.deferredInstallPrompt = e;
-    if (!isAndroidApp && !isStandalone) {
-      $('installBanner').classList.remove('hidden');
-    }
   });
 
   window.addEventListener('appinstalled', () => {
     state.deferredInstallPrompt = null;
-    $('installBanner').classList.add('hidden');
-    $('downloadModal').classList.add('hidden');
+    $('downloadModal')?.classList.add('hidden');
     toast('DeskLink installed on your phone!', 'success');
   });
 
@@ -2019,17 +2015,6 @@
     $('myDeviceNameChip').textContent = state.deviceName;
     $('myAddressId').textContent = formatId(state.myId);
 
-    // Hide install banner if already installed as native Android APK
-    if (isAndroidApp) {
-      $('installBanner').classList.add('hidden');
-    } else if (/Android/i.test(navigator.userAgent)) {
-      if ($('installBannerTitle')) $('installBannerTitle').textContent = 'Install DeskLink Android APK';
-      if ($('installBannerDesc')) $('installBannerDesc').textContent = 'Required on this phone to view Home screen, WhatsApp & open all apps remotely.';
-      if ($('btnBannerInstall')) $('btnBannerInstall').textContent = 'Get APK';
-    } else if (isStandalone) {
-      $('installBanner').classList.add('hidden');
-    }
-
     // Native Android remote control accessibility banner
     if (isAndroidApp) {
       refreshAndroidControlBanner();
@@ -2069,9 +2054,9 @@
     // Download / Install Modal
     const openDownloadModal = () => $('downloadModal').classList.remove('hidden');
     $('btnInstallApp').onclick = openDownloadModal;
-    $('btnBannerInstall').onclick = openDownloadModal;
+    if ($('btnBannerInstall')) $('btnBannerInstall').onclick = openDownloadModal;
     $('btnCloseDownload').onclick = () => $('downloadModal').classList.add('hidden');
-    $('btnDownloadPwa').onclick = triggerPwaInstall;
+    if ($('btnDownloadPwa')) $('btnDownloadPwa').onclick = triggerPwaInstall;
     $('btnDownloadShowQr').onclick = () => {
       $('downloadModal').classList.add('hidden');
       $('btnOpenQr').click();
