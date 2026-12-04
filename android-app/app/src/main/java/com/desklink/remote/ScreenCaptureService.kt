@@ -108,18 +108,30 @@ class ScreenCaptureService : Service() {
         cleanupCapture()
 
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        wm.defaultDisplay.getRealMetrics(metrics)
+        val rawW: Int
+        val rawH: Int
+        val density: Int
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.maximumWindowMetrics.bounds
+            rawW = bounds.width().coerceAtLeast(1)
+            rawH = bounds.height().coerceAtLeast(1)
+            density = resources.displayMetrics.densityDpi
+        } else {
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(metrics)
+            rawW = metrics.widthPixels.coerceAtLeast(1)
+            rawH = metrics.heightPixels.coerceAtLeast(1)
+            density = metrics.densityDpi
+        }
 
-        val scale = if (metrics.widthPixels > MAX_WIDTH) {
-            MAX_WIDTH.toFloat() / metrics.widthPixels.toFloat()
+        val scale = if (rawW > MAX_WIDTH) {
+            MAX_WIDTH.toFloat() / rawW.toFloat()
         } else {
             1f
         }
-        val capWidth = ((metrics.widthPixels * scale).toInt().coerceAtLeast(240)) and 1.inv()
-        val capHeight = ((metrics.heightPixels * scale).toInt().coerceAtLeast(320)) and 1.inv()
-        val density = metrics.densityDpi
+        val capWidth = ((rawW * scale).toInt().coerceAtLeast(240)) and 1.inv()
+        val capHeight = ((rawH * scale).toInt().coerceAtLeast(320)) and 1.inv()
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DeskLink::ScreenShare").apply {

@@ -217,8 +217,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun tap(xNorm: Float, yNorm: Float) {
-            RemoteControlService.instance?.performTap(xNorm, yNorm)
+        fun tap(xNorm: Float, yNorm: Float): Boolean {
+            val svc = RemoteControlService.instance ?: return false
+            svc.performTap(xNorm, yNorm)
+            return true
         }
 
         @JavascriptInterface

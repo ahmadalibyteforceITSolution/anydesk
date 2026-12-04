@@ -265,12 +265,14 @@
         } catch {}
       }
 
-      // Step 2: Start ntfy SSE & MQTT-WSS in parallel for instant readiness (<1s)
+      // Step 2: Connect EMQX MQTT-WSS (shared primary broker so peers never split-brain); only start ntfy SSE if MQTT is offline
       this.mode = 'global';
-      this.connectNtfySse();
-      const mqttOk = await this.connectMqtt('wss://broker.emqx.io:8084/mqtt', 2200);
+      const mqttOk = await this.connectMqtt('wss://broker.emqx.io:8084/mqtt', 4500);
       if (!mqttOk && !this.stopped) {
-        await this.connectMqtt('wss://broker.hivemq.com:8884/mqtt', 2200);
+        const hiveOk = await this.connectMqtt('wss://broker.hivemq.com:8884/mqtt', 3500);
+        if (!hiveOk && !this.stopped) {
+          this.connectNtfySse();
+        }
       }
     },
 
@@ -356,7 +358,7 @@
             clean: true,
             connectTimeout: timeoutMs,
             reconnectPeriod: 0, // Never spam errors if blocked on a network
-            keepalive: 30
+            keepalive: 20
           });
         } catch {
           resolve(false);
@@ -454,10 +456,14 @@
       sse.onerror = () => {
         this.sseConnected = false;
         this.updateGlobalStatus();
+        if (this.mqttConnected) {
+          try { sse.close(); } catch {}
+          return;
+        }
         if (sse.readyState === EventSource.CLOSED) {
           setTimeout(() => {
-            if (!this.stopped && this.mode === 'global') this.connectNtfySse();
-          }, 3000);
+            if (!this.stopped && this.mode === 'global' && !this.mqttConnected) this.connectNtfySse();
+          }, 8000);
         }
       };
     },
@@ -568,7 +574,7 @@
 
   // ===== PWA Install & Service Worker =====
   if ('serviceWorker' in navigator && !isAndroidApp) {
-    navigator.serviceWorker.register('/sw.js?v=21').then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=22').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
@@ -1825,7 +1831,7 @@
       const endPt = clientToNorm(e.clientX, e.clientY);
       const dist = Math.hypot(endPt.x - state.pointerStartPt.x, endPt.y - state.pointerStartPt.y);
       const dur = Math.max(70, Math.min(350, Date.now() - state.pointerStartTime));
-      if (dist < 0.025) {
+      if (dist < 0.045) {
         dcSend({ type: 'remote-tap', x: endPt.x, y: endPt.y });
       } else {
         dcSend({
@@ -1903,7 +1909,8 @@
       case 'remote-tap':
         if (state.role === 'host' && state.permissions.control && isAndroidApp) {
           if (window.AndroidBridge?.isAccessibilityEnabled?.()) {
-            window.AndroidBridge.tap(msg.x, msg.y);
+            const ok = window.AndroidBridge.tap(msg.x, msg.y);
+            if (ok === false) dcSend({ type: 'control-disabled' });
           } else {
             dcSend({ type: 'control-disabled' });
           }

@@ -47,6 +47,10 @@ class RemoteControlService : AccessibilityService() {
 
     private fun getScreenDimensions(): Pair<Int, Int> {
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.maximumWindowMetrics.bounds
+            return Pair(bounds.width().coerceAtLeast(1), bounds.height().coerceAtLeast(1))
+        }
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         wm.defaultDisplay.getRealMetrics(metrics)
@@ -85,7 +89,7 @@ class RemoteControlService : AccessibilityService() {
             val y = (yNorm.coerceIn(0f, 1f) * h)
             val path = Path().apply { moveTo(x, y) }
             val gesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0L, 75L))
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 90L))
                 .build()
             val started = dispatchGesture(gesture, object : GestureResultCallback() {
                 override fun onCancelled(gestureDescription: GestureDescription?) {
@@ -109,7 +113,7 @@ class RemoteControlService : AccessibilityService() {
                 moveTo(sx, sy)
                 lineTo(ex, ey)
             }
-            val dur = durationMs.coerceIn(80L, 1200L)
+            val dur = durationMs.coerceIn(140L, 650L)
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, dur))
                 .build()
