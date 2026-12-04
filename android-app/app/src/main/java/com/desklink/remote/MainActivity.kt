@@ -287,8 +287,46 @@ class MainActivity : AppCompatActivity() {
             return try {
                 val launchIntent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
                 launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-                val ctx: android.content.Context = RemoteControlService.instance ?: this@MainActivity
-                ctx.startActivity(launchIntent)
+                val svc = RemoteControlService.instance
+                if (svc != null) {
+                    svc.launchIntentFromService(launchIntent)
+                } else {
+                    runOnUiThread {
+                        try { startActivity(launchIntent) } catch (_: Exception) {}
+                    }
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun typeText(text: String, submit: Boolean) {
+            RemoteControlService.instance?.performTypeText(text, submit)
+        }
+
+        @JavascriptInterface
+        fun openSearchOrUrl(query: String): Boolean {
+            return try {
+                val svc = RemoteControlService.instance
+                if (svc != null) {
+                    svc.openSearchOrUrl(query)
+                } else {
+                    val raw = query.trim()
+                    val url = when {
+                        raw.startsWith("http://", true) || raw.startsWith("https://", true) -> raw
+                        !raw.contains(" ") && raw.contains(".") -> "https://$raw"
+                        else -> "https://www.google.com/search?q=${Uri.encode(raw)}"
+                    }
+                    runOnUiThread {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            })
+                        } catch (_: Exception) {}
+                    }
+                }
                 true
             } catch (_: Exception) {
                 false

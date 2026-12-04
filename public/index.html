@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
-  <link rel="stylesheet" href="/css/styles.css?v=17" />
+  <link rel="stylesheet" href="/css/styles.css?v=18" />
 </head>
 <body>
   <div id="app">
@@ -423,14 +423,16 @@
     <div class="modal-backdrop hidden" id="textModal">
       <div class="modal-card">
         <div class="modal-head">
-          <h3>Send Text / Clipboard</h3>
+          <h3>Type, Search or Open Link</h3>
           <button class="icon-btn" id="btnCloseTextModal" aria-label="Close">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
           </button>
         </div>
-        <textarea id="remoteTextInput" class="text-input" rows="3" placeholder="Type text, link, or OTP to send to the remote device..."></textarea>
-        <div class="modal-actions">
-          <button class="btn btn-primary" id="btnConfirmSendText">Send to Remote</button>
+        <textarea id="remoteTextInput" class="text-input" rows="3" placeholder="Type text to enter into focused app/search bar, or enter a Google search / URL..."></textarea>
+        <div class="modal-actions" style="flex-wrap:wrap">
+          <button class="btn btn-primary" id="btnConfirmSendText">Type into App</button>
+          <button class="btn btn-ghost" id="btnTypeAndSearch">Type &amp; Enter</button>
+          <button class="btn btn-ghost" id="btnOpenSearchUrl">Search / Open URL</button>
         </div>
       </div>
     </div>
@@ -514,6 +516,6 @@
   <canvas id="nativeScreenCanvas" width="540" height="960" class="hidden"></canvas>
 
   <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
-  <script src="/js/app.js?v=17"></script>
+  <script src="/js/app.js?v=18"></script>
 </body>
 </html>

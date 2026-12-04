@@ -568,7 +568,7 @@
 
   // ===== PWA Install & Service Worker =====
   if ('serviceWorker' in navigator && !isAndroidApp) {
-    navigator.serviceWorker.register('/sw.js?v=17').then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=18').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
@@ -969,6 +969,8 @@
       case 'launch-app':
       case 'app-launched':
       case 'host-mode-note':
+      case 'type-text':
+      case 'open-search':
       case 'file-meta':
       case 'file-chunk-b64':
       case 'file-end':
@@ -1405,6 +1407,7 @@
       const relayTypes = [
         'pointer-tap', 'remote-tap', 'remote-swipe', 'remote-action',
         'list-apps', 'apps-list', 'launch-app', 'app-launched', 'host-mode-note',
+        'type-text', 'open-search',
         'file-meta', 'file-chunk-b64', 'file-end',
         'draw-seg', 'draw-clear', 'chat', 'clipboard-text'
       ];
@@ -1919,11 +1922,36 @@
         }
         break;
       case 'clipboard-text':
+        if (state.role === 'host' && isAndroidApp && state.permissions.control) {
+          if (window.AndroidBridge?.isAccessibilityEnabled?.() && window.AndroidBridge?.typeText) {
+            window.AndroidBridge.typeText(msg.text, false);
+          }
+        }
         if (navigator.clipboard?.writeText) {
           navigator.clipboard.writeText(msg.text).catch(() => {});
         }
         addChatBubble(`Clipboard received:\n${msg.text}`, 'them');
-        toast('Text received (copied to clipboard & Chat)!', 'success', 3500);
+        toast('Text received (typed & copied)!', 'success', 3000);
+        break;
+      case 'type-text':
+        if (state.role === 'host' && isAndroidApp && state.permissions.control) {
+          if (window.AndroidBridge?.isAccessibilityEnabled?.() && window.AndroidBridge?.typeText) {
+            window.AndroidBridge.typeText(msg.text || '', Boolean(msg.submit));
+          } else {
+            dcSend({ type: 'control-disabled' });
+          }
+        }
+        break;
+      case 'open-search':
+        if (state.role === 'host' && state.permissions.control && msg.query) {
+          if (isAndroidApp && window.AndroidBridge?.openSearchOrUrl) {
+            window.AndroidBridge.openSearchOrUrl(msg.query);
+          } else {
+            const raw = String(msg.query).trim();
+            const url = /^https?:\/\//i.test(raw) ? raw : (!raw.includes(' ') && raw.includes('.') ? `https://${raw}` : `https://www.google.com/search?q=${encodeURIComponent(raw)}`);
+            window.open(url, '_blank', 'noopener');
+          }
+        }
         break;
       case 'file-meta':
         state.rxFile = {
@@ -2365,11 +2393,32 @@
     $('btnConfirmSendText').onclick = () => {
       const text = $('remoteTextInput').value.trim();
       if (!text) return;
+      dcSend({ type: 'type-text', text, submit: false });
       dcSend({ type: 'clipboard-text', text });
-      addChatBubble(`Sent text:\n${text}`, 'me');
+      addChatBubble(`Typed/Sent:\n${text}`, 'me');
       $('textModal').classList.add('hidden');
-      toast('Text sent to remote device!', 'success', 2000);
+      toast('Typed into remote app & copied!', 'success', 2200);
     };
+    if ($('btnTypeAndSearch')) {
+      $('btnTypeAndSearch').onclick = () => {
+        const text = $('remoteTextInput').value.trim();
+        if (!text) return;
+        dcSend({ type: 'type-text', text, submit: true });
+        addChatBubble(`Typed & Searched:\n${text}`, 'me');
+        $('textModal').classList.add('hidden');
+        toast('Typed & submitted on remote phone!', 'success', 2200);
+      };
+    }
+    if ($('btnOpenSearchUrl')) {
+      $('btnOpenSearchUrl').onclick = () => {
+        const query = $('remoteTextInput').value.trim();
+        if (!query) return;
+        dcSend({ type: 'open-search', query });
+        addChatBubble(`Opened search/link:\n${query}`, 'me');
+        $('textModal').classList.add('hidden');
+        toast('Opening on remote phone...', 'success', 2200);
+      };
+    }
 
     $('btnOpenQr').onclick = async () => {
       $('qrModal').classList.remove('hidden');
