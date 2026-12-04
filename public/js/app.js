@@ -568,7 +568,7 @@
 
   // ===== PWA Install & Service Worker =====
   if ('serviceWorker' in navigator && !isAndroidApp) {
-    navigator.serviceWorker.register('/sw.js?v=20').then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=21').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
@@ -675,6 +675,9 @@
     try {
       const enabled = Boolean(window.AndroidBridge.isAccessibilityEnabled());
       $('androidControlBanner').classList.toggle('hidden', enabled);
+      if (state.inSession && state.role === 'host') {
+        dcSend({ type: 'control-status', enabled });
+      }
     } catch {}
   }
 
@@ -874,7 +877,10 @@
         );
         if (msg.isNativeAndroid && msg.controlEnabled === false) {
           state.warnedControlDisabled = true;
+          $('viewerTouchNotice')?.classList.remove('hidden');
           toast('On the remote phone, tap "Enable" on Remote Touch Control so taps & clicks work inside apps.', 'info', 6000);
+        } else {
+          $('viewerTouchNotice')?.classList.add('hidden');
         }
         break;
       }
@@ -975,6 +981,7 @@
       }
 
       case 'control-disabled':
+      case 'control-status':
       case 'pointer-tap':
       case 'remote-tap':
       case 'remote-swipe':
@@ -1420,7 +1427,7 @@
     }
     if (state.inSession && state.peerId) {
       const relayTypes = [
-        'control-disabled', 'pointer-tap', 'remote-tap', 'remote-swipe', 'remote-action',
+        'control-disabled', 'control-status', 'pointer-tap', 'remote-tap', 'remote-swipe', 'remote-action',
         'list-apps', 'apps-list', 'launch-app', 'app-launched', 'host-mode-note',
         'type-text', 'open-search',
         'file-meta', 'file-chunk-b64', 'file-end',
@@ -1612,6 +1619,7 @@
     $('remotePointer').classList.add('hidden');
     $('remoteNavBar').classList.add('hidden');
     $('viewerBrowserNotice')?.classList.add('hidden');
+    $('viewerTouchNotice')?.classList.add('hidden');
     $('remoteAppsModal')?.classList.add('hidden');
     $('chatDrawer').classList.add('hidden');
     $('sessionView').classList.add('hidden');
@@ -1835,6 +1843,12 @@
     state.lastNormPt = null;
   });
 
+  overlayCanvas.addEventListener('pointercancel', () => {
+    state.pointerStartPt = null;
+    state.isDrawing = false;
+    state.lastNormPt = null;
+  });
+
   // ===== DataChannel Messages (Pointer, Control, Draw, Chat, Clipboard, Files) =====
   function handleDataMessage(msg) {
     if (!msg || typeof msg !== 'object') return;
@@ -1862,9 +1876,21 @@
         }
         break;
       case 'control-disabled':
-        if (state.role === 'viewer' && !state.warnedControlDisabled) {
-          state.warnedControlDisabled = true;
-          toast('On the remote phone, tap "Enable" on Remote Touch Control so taps & swipes work inside all apps.', 'info', 5500);
+        if (state.role === 'viewer') {
+          $('viewerTouchNotice')?.classList.remove('hidden');
+          if (!state.warnedControlDisabled) {
+            state.warnedControlDisabled = true;
+            toast('On the remote phone, tap "Enable" on Remote Touch Control so taps & swipes work inside all apps.', 'info', 5500);
+          }
+        }
+        break;
+      case 'control-status':
+        if (state.role === 'viewer') {
+          $('viewerTouchNotice')?.classList.toggle('hidden', Boolean(msg.enabled));
+          if (msg.enabled) {
+            state.warnedControlDisabled = false;
+            toast('Remote Touch Control enabled — clicks active!', 'success', 2200);
+          }
         }
         break;
       case 'pointer-move':
@@ -2310,6 +2336,9 @@
     }
     if ($('btnCloseViewerNotice')) {
       $('btnCloseViewerNotice').onclick = () => $('viewerBrowserNotice').classList.add('hidden');
+    }
+    if ($('btnCloseTouchNotice')) {
+      $('btnCloseTouchNotice').onclick = () => $('viewerTouchNotice').classList.add('hidden');
     }
     if ($('remoteAppsSearch')) {
       $('remoteAppsSearch').oninput = (e) => renderRemoteAppsList(e.target.value);
