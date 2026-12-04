@@ -568,7 +568,7 @@
 
   // ===== PWA Install & Service Worker =====
   if ('serviceWorker' in navigator && !isAndroidApp) {
-    navigator.serviceWorker.register('/sw.js?v=16').then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=17').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
@@ -946,7 +946,7 @@
       case 'relay-frame': {
         if (state.role === 'viewer' && msg.sessionId === state.sessionId && msg.dataUrl) {
           const video = $('remoteVideo');
-          if (!video.videoWidth) {
+          if (state.peerIsNativeAndroid || !video.videoWidth) {
             const img = $('remoteFallbackImg');
             img.src = msg.dataUrl;
             img.classList.remove('hidden');
@@ -969,6 +969,9 @@
       case 'launch-app':
       case 'app-launched':
       case 'host-mode-note':
+      case 'file-meta':
+      case 'file-chunk-b64':
+      case 'file-end':
       case 'draw-seg':
       case 'draw-clear':
       case 'chat':
@@ -1383,7 +1386,8 @@
     };
 
     dc.onclose = () => {
-      if (state.inSession) {
+      if (state.dc === dc) state.dc = null;
+      if (state.inSession && state.pc && state.pc.connectionState === 'closed') {
         toast('Session closed.', 'info');
         cleanupSession(false);
       }
@@ -1401,6 +1405,7 @@
       const relayTypes = [
         'pointer-tap', 'remote-tap', 'remote-swipe', 'remote-action',
         'list-apps', 'apps-list', 'launch-app', 'app-launched', 'host-mode-note',
+        'file-meta', 'file-chunk-b64', 'file-end',
         'draw-seg', 'draw-clear', 'chat', 'clipboard-text'
       ];
       if (relayTypes.includes(obj.type)) {
@@ -1930,6 +1935,14 @@
         };
         showFileProgress(`Receiving ${msg.name}...`, 0);
         break;
+      case 'file-chunk-b64':
+        if (state.rxFile && msg.data) {
+          const bin = atob(msg.data);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          handleIncomingFileChunk(bytes.buffer);
+        }
+        break;
       case 'file-end':
         if (state.rxFile) {
           const blob = new Blob(state.rxFile.chunks, { type: state.rxFile.mime });
@@ -1956,8 +1969,13 @@
   }
 
   async function sendFileOverDataChannel(file) {
-    if (!state.dc || state.dc.readyState !== 'open') {
-      toast('Wait for P2P connection before sending files.', 'error');
+    if (!state.inSession || !state.peerId) {
+      toast('Connect to a remote device first.', 'error');
+      return;
+    }
+    const useDc = Boolean(state.dc && state.dc.readyState === 'open');
+    if (!useDc && file.size > 5 * 1024 * 1024) {
+      toast('Relay mode supports files up to 5 MB on mobile data.', 'error', 3500);
       return;
     }
     const CHUNK_SIZE = 16384;
@@ -1967,13 +1985,26 @@
     const buffer = await file.arrayBuffer();
     let offset = 0;
     while (offset < buffer.byteLength) {
-      if (state.dc.bufferedAmount > 1024 * 1024) {
-        await new Promise((r) => setTimeout(r, 30));
-        continue;
+      if (useDc && state.dc && state.dc.readyState === 'open') {
+        if (state.dc.bufferedAmount > 1024 * 1024) {
+          await new Promise((r) => setTimeout(r, 30));
+          continue;
+        }
+        const slice = buffer.slice(offset, offset + CHUNK_SIZE);
+        state.dc.send(slice);
+        offset += slice.byteLength;
+      } else {
+        const sliceBytes = new Uint8Array(buffer.slice(offset, offset + CHUNK_SIZE));
+        let bin = '';
+        for (let i = 0; i < sliceBytes.length; i++) bin += String.fromCharCode(sliceBytes[i]);
+        await SignalingClient.sendTo(state.peerId, {
+          type: 'file-chunk-b64',
+          sessionId: state.sessionId,
+          data: btoa(bin)
+        });
+        offset += sliceBytes.length;
+        await new Promise((r) => setTimeout(r, 40));
       }
-      const slice = buffer.slice(offset, offset + CHUNK_SIZE);
-      state.dc.send(slice);
-      offset += slice.byteLength;
       const pct = Math.min(100, Math.round((offset / buffer.byteLength) * 100));
       showFileProgress(`Sending ${file.name} (${pct}%)`, pct);
     }
