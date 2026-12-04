@@ -59,7 +59,7 @@ class RemoteControlService : AccessibilityService() {
             val y = (yNorm.coerceIn(0f, 1f) * h)
             val path = Path().apply { moveTo(x, y) }
             val gesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 40L))
                 .build()
             dispatchGesture(gesture, null, null)
         }

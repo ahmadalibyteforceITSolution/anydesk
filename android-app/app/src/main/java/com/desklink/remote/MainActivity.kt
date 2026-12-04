@@ -32,6 +32,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    @Volatile
+    private var cachedAppsJson: String? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -253,6 +255,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun getLaunchableApps(): String {
+            cachedAppsJson?.let { return it }
             return try {
                 val pm = packageManager
                 val queryIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -276,7 +279,9 @@ class MainActivity : AppCompatActivity() {
                     obj.put("pkg", pkg)
                     arr.put(obj)
                 }
-                arr.toString()
+                val json = arr.toString()
+                cachedAppsJson = json
+                json
             } catch (_: Exception) {
                 "[]"
             }

@@ -265,13 +265,13 @@
         } catch {}
       }
 
-      // Step 2: Connect MQTT-WSS first (fast, unlimited payload), with ntfy.sh Port-443 backup
+      // Step 2: Start ntfy SSE & MQTT-WSS in parallel for instant readiness (<1s)
       this.mode = 'global';
-      const mqttOk = await this.connectMqtt('wss://broker.emqx.io:8084/mqtt', 3500);
-      if (!mqttOk) {
-        await this.connectMqtt('wss://broker.hivemq.com:8884/mqtt', 3500);
-      }
       this.connectNtfySse();
+      const mqttOk = await this.connectMqtt('wss://broker.emqx.io:8084/mqtt', 2200);
+      if (!mqttOk && !this.stopped) {
+        await this.connectMqtt('wss://broker.hivemq.com:8884/mqtt', 2200);
+      }
     },
 
     stop() {
@@ -568,7 +568,7 @@
 
   // ===== PWA Install & Service Worker =====
   if ('serviceWorker' in navigator && !isAndroidApp) {
-    navigator.serviceWorker.register('/sw.js?v=18').then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=19').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
@@ -617,13 +617,18 @@
     if (state.inSession && state.role === 'host' && state.currentSourceMode === 'screen') {
       const now = Date.now();
       if (state.dc && state.dc.readyState === 'open') {
-        if (now - state.lastRelaySentAt >= 105 && state.dc.bufferedAmount < 256 * 1024) {
+        if (now - state.lastRelaySentAt >= 50 && state.dc.bufferedAmount < 48 * 1024) {
           state.lastRelaySentAt = now;
           dcSend({ type: 'dc-frame', dataUrl });
         }
-      } else if (state.relayStreamingActive && now - state.lastRelaySentAt >= 200) {
-        state.lastRelaySentAt = now;
-        publishRelayFrame(dataUrl);
+        return;
+      }
+      if (state.relayStreamingActive) {
+        if (now - state.lastRelaySentAt >= 110) {
+          state.lastRelaySentAt = now;
+          publishRelayFrame(dataUrl);
+        }
+        return;
       }
     }
     const canvas = $('nativeScreenCanvas');
@@ -1015,7 +1020,7 @@
     }
   }
 
-  function startCanvasPump(canvas) {
+  function startCanvasPump(canvas, intervalMs = 100) {
     stopCanvasPump();
     let tick = false;
     const ctx = canvas.getContext('2d');
@@ -1028,7 +1033,7 @@
       tick = !tick;
       ctx.fillStyle = tick ? '#121622' : '#131723';
       ctx.fillRect(canvas.width - 2, canvas.height - 2, 2, 2);
-    }, 100);
+    }, intervalMs);
   }
 
   function initBoardCanvas(reason = '') {
@@ -1075,9 +1080,9 @@
         ctx.fillStyle = '#98A2B3';
         ctx.font = '16px sans-serif';
         ctx.fillText('Tap "Start now" on the Android popup', canvas.width / 2, canvas.height / 2 + 22);
-        startCanvasPump(canvas);
+        startCanvasPump(canvas, 1000);
         window.AndroidBridge.startScreenCapture();
-        return { stream: canvas.captureStream(15), actualMode: 'screen' };
+        return { stream: canvas.captureStream(2), actualMode: 'screen' };
       }
       if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
         try {
@@ -1258,7 +1263,7 @@
           active: true
         });
       }
-    }, 3500);
+    }, 1500);
   }
 
   // ===== Native WebRTC PeerConnection & DataChannel =====
@@ -1452,7 +1457,17 @@
 
     const pc = createPeerConnection(callerId, sessionId);
     state.pc = pc;
-    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+    stream.getTracks().forEach((track) => {
+      const sender = pc.addTrack(track, stream);
+      if (isAndroidApp && actualMode === 'screen' && track.kind === 'video' && sender.getParameters) {
+        try {
+          const p = sender.getParameters();
+          if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+          p.encodings[0].maxBitrate = 120000;
+          sender.setParameters(p).catch(() => {});
+        } catch {}
+      }
+    });
     preferCompatibleVideoCodec(pc);
 
     const dc = pc.createDataChannel('desklink-data', { ordered: true });
@@ -1790,7 +1805,7 @@
     if (state.inSession && state.activeTool === 'pointer' && state.role === 'viewer' && state.pointerStartPt) {
       const endPt = clientToNorm(e.clientX, e.clientY);
       const dist = Math.hypot(endPt.x - state.pointerStartPt.x, endPt.y - state.pointerStartPt.y);
-      const dur = Math.max(80, Math.min(800, Date.now() - state.pointerStartTime));
+      const dur = Math.max(70, Math.min(350, Date.now() - state.pointerStartTime));
       if (dist < 0.025) {
         dcSend({ type: 'remote-tap', x: endPt.x, y: endPt.y });
       } else {

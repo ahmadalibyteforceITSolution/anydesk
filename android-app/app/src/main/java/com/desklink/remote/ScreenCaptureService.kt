@@ -33,8 +33,8 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_DATA = "result_data"
         private const val CHANNEL_ID = "desklink_capture"
         private const val NOTIFICATION_ID = 1001
-        private const val MAX_WIDTH = 480
-        private const val FRAME_INTERVAL_MS = 100L
+        private const val MAX_WIDTH = 440
+        private const val FRAME_INTERVAL_MS = 55L
 
         @Volatile
         var onFrameReady: ((String) -> Unit)? = null
@@ -47,6 +47,7 @@ class ScreenCaptureService : Service() {
     private var handler: Handler? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var lastFrameTs = 0L
+    private val frameOut = ByteArrayOutputStream(32768)
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -168,15 +169,15 @@ class ScreenCaptureService : Service() {
                     rawBitmap
                 }
 
-                val out = ByteArrayOutputStream()
-                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 48, out)
-                if (out.size() > 38000) {
-                    out.reset()
-                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, 30, out)
+                frameOut.reset()
+                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 44, frameOut)
+                if (frameOut.size() > 36000) {
+                    frameOut.reset()
+                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, 28, frameOut)
                 }
                 finalBitmap.recycle()
 
-                val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                val b64 = Base64.encodeToString(frameOut.toByteArray(), Base64.NO_WRAP)
                 onFrameReady?.invoke("data:image/jpeg;base64,$b64")
             } catch (_: Exception) {
             } finally {
