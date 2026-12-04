@@ -568,7 +568,7 @@
 
   // ===== PWA Install & Service Worker =====
   if ('serviceWorker' in navigator && !isAndroidApp) {
-    navigator.serviceWorker.register('/sw.js?v=15').then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=16').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
@@ -585,15 +585,30 @@
   });
 
   async function triggerPwaInstall() {
+    const hintEl = $('pwaInstallHint');
+    if (isStandalone) {
+      toast('DeskLink Web App is already installed!', 'success', 2800);
+      return;
+    }
     if (state.deferredInstallPrompt) {
       state.deferredInstallPrompt.prompt();
       await state.deferredInstallPrompt.userChoice;
       state.deferredInstallPrompt = null;
-    } else if (/iPhone|iPad/i.test(navigator.userAgent)) {
-      toast('On iPhone/iPad: tap Share (↑) in Safari, then "Add to Home Screen".', 'info', 5500);
-    } else {
-      toast('Open browser menu (⋮) and tap "Install app" or "Add to Home screen".', 'info', 4500);
+      if (hintEl) hintEl.classList.add('hidden');
+      return;
     }
+    const ua = navigator.userAgent || '';
+    let msg = 'In Chrome/Edge: tap menu (⋮) → "Install app" or "Add to Home screen".';
+    if (/iPhone|iPad/i.test(ua)) {
+      msg = 'On iPhone/iPad: tap Share (↑) in Safari → "Add to Home Screen".';
+    } else if (/SamsungBrowser/i.test(ua)) {
+      msg = 'In Samsung Internet: tap Menu (≡) at bottom-right → "Add page to" → "Home screen" (or tap the + install icon in the address bar).';
+    }
+    if (hintEl) {
+      hintEl.textContent = msg;
+      hintEl.classList.remove('hidden');
+    }
+    toast(msg, 'info', 6000);
   }
 
   // ===== Native Android Screen Capture & Accessibility Bridge =====
